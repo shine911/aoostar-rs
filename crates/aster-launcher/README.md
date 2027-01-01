@@ -37,7 +37,11 @@ window and a second launch exits before starting another supervisor.
 
 Windows keeps the `requireAdministrator` manifest (`aster-launcher.manifest`)
 and app icon (`aster-launcher.ico`) via `tauri-build`'s `WindowsAttributes`
-(one resource file, no duplicate manifests).
+(one resource file, no duplicate manifests). The manifest must keep the
+`Microsoft.Windows.Common-Controls` version `6.0.0.0` dependency alongside
+`requireAdministrator`: Tauri/muda imports `TaskDialogIndirect`, which only
+exists in ComCtl32 v6 (`tauri-build`'s default manifest includes it; dropping
+it causes "Entry Point Not Found: TaskDialogIndirect" at launch).
 
 ## Frontend (Svelte 5 + TypeScript + Vite)
 
