@@ -5,7 +5,7 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 
 ## Project
 
-- Stack: Rust (edition 2024, `rust-version = "1.92"`, workspace `members = ["crates/*"]`); Windows uses
+- Stack: Rust (edition 2024, `rust-version = "1.92"`, workspace `members = ["crates/*"]`), Tauri v2 + Svelte 5/Vite UI; Windows uses
   `aster-launcher.exe` (tray icon) to run all children hidden + elevated; C# `.NET Framework` for `HwBridge.exe`.
 - Entry points: `crates/asterctl` (LCD control, sensor panels), `crates/aster-sysinfo` (sensor provider → text
   files in `cfg/sensors/`), `crates/aster-launcher` (Tauri v2 supervisor/tray shell), `crates/aster-launcher-core`
@@ -16,8 +16,9 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 
 ## Commands
 
-- Workspace: `cargo build --release`; tests: `cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo`
-  (or `cargo test` across the workspace).
+- Workspace: build the frontend first (`cd crates/aster-launcher/ui && npm ci && npm run check && npm run build`;
+  Node >=20; `ui/dist` is gitignored and embedded via Tauri `custom-protocol`), then `cargo build --release`;
+  tests: `cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo` (or `cargo test` across the workspace).
 - **From WSL (this dev environment):** host has NO C compiler (`cc` missing), no root, and cargo is not on
   PATH. Use `./build-from-wsl.sh [test|build|windows-check|windows-build]` — `test`/`build`/`windows-check`
   run in a Debian docker container (gcc + rustup `1.97`, `CARGO_TARGET_DIR=/tmp/target` so repo `target/`
@@ -45,9 +46,10 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 - `crates/aster-launcher` — Tauri v2 app shell: tray icon with only Quit + left-click window show
   (`tray.rs`), managed supervisor state + snake_case `StateDto` IPC schema (`state.rs`), Tauri commands
   (`commands.rs`), idempotent shared shutdown (`shutdown.rs`), single-instance via
-  `tauri-plugin-single-instance` (`main.rs`), static verification frontend (`ui/index.html`, P2; Svelte in P3).
-  Delegates supervision to `aster-launcher-core`; Linux needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
-  `librsvg2-dev` (no Node needed until P3).
+  `tauri-plugin-single-instance` (`main.rs`), Svelte 5 + TypeScript + Vite frontend (`ui/`, P3; draft/save,
+  diagnostics, JSON i18n en/vi; see `crates/aster-launcher/README.md`). Delegates supervision to
+  `aster-launcher-core`; Linux needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, plus Node >=20/npm
+  to build `ui/dist` before plain cargo builds.
 - `crates/aster-hwstats` — shared-memory sensor protocol (named region `AOOSTAR_HW_STATS`, two fixed
   producer slots, per-slot header `magic/version/sequence/timestamp_ms` + `label: value` payload). Windows
   backend is a pagefile-backed named file mapping (`CreateFileMappingW`/`MapViewOfFile`, matching C#

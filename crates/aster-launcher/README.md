@@ -1,10 +1,12 @@
-# aster-launcher (P2 Tauri v2 shell)
+# aster-launcher (Tauri v2 shell + Svelte 5 UI)
 
-`aster-launcher` is now a Tauri v2 app (`tauri 2.13.x`, `tray-icon`, `image-png`,
+`aster-launcher` is a Tauri v2 app (`tauri 2.13.x`, `tray-icon`, `image-png`,
 `linux-ksni`) that owns the supervisor from `aster-launcher-core` and exposes
-the control-panel window, tray icon and IPC surface.
+the control-panel window, tray icon and IPC surface. The P3 frontend is a
+Svelte 5 + TypeScript + Vite app in `ui/`; the P2 static verification page was
+replaced.
 
-## Architecture / state ownership
+## Rust architecture / state ownership
 
 - `src/main.rs` — Tauri builder/event loop. Starts the supervisor in `setup`
   (config load/provision, child specs, `DisplayControl`, watcher threads,
@@ -27,10 +29,6 @@ the control-panel window, tray icon and IPC surface.
   (`TrayIconEvent::Click` left button, `linux-ksni` on Linux) shows + focuses
   the hidden window. If tray creation fails the error is logged and the window
   is shown as fallback (closing it then runs shutdown).
-- `ui/index.html` — tiny static verification page (P2): shows state via
-  `get_state` + `state-changed`, buttons for theme/refresh/display, log tail,
-  open logs folder, quit. P3 replaces it with the Svelte/Vite app and updates
-  `frontendDist`.
 
 Single-instance is owned solely by `tauri-plugin-single-instance` (Linux D-Bus
 name `io.github.shine911.aoostar.SingleInstance`, Windows named mutex/window);
@@ -40,6 +38,121 @@ window and a second launch exits before starting another supervisor.
 Windows keeps the `requireAdministrator` manifest (`aster-launcher.manifest`)
 and app icon (`aster-launcher.ico`) via `tauri-build`'s `WindowsAttributes`
 (one resource file, no duplicate manifests).
+
+## Frontend (Svelte 5 + TypeScript + Vite)
+
+```
+ui/
+  package.json / package-lock.json   Node engines >=20; scripts dev/build/check/verify:i18n
+  vite.config.ts / svelte.config.js / tsconfig.json
+  index.html                         Vite entry
+  scripts/check-i18n.mjs             key parity + literal usage check (part of npm run check)
+  src/main.ts                        mounts App, initializes locale/title
+  src/App.svelte                     applied/draft state, save/reset/error logic, log timer
+  src/app.css                        design tokens (dark + light prefers-color-scheme), layout
+  src/lib/api.ts                     typed invoke/listen wrappers
+  src/lib/types.ts                   StateDto / Draft / command result types
+  src/lib/labels.ts                  localized theme/display label helpers + backend fallback
+  src/lib/i18n/                      en.json, vi.json, index.ts (locale store + $t helper)
+  src/lib/components/                Header, ThemesSection, RefreshSection, DisplaySection,
+                                     DiagnosticsSection, Toast, ConfirmDialog
+  src/assets/themes/theme_{0..3}.jpg 480x270 bundled theme thumbnails
+  preview.png / preview-dark.png     rendered UI screenshots (light/dark) captured on WSLg X11 (900x640)
+```
+
+- **Window**: default 900x640, min 720x560, resizable (`tauri.conf.json`).
+  `src/app.css` defines CSS variables for dark and light themes via
+  `prefers-color-scheme` + `color-scheme`, system font stack, subtle
+  transitions, and a `prefers-reduced-motion` override. No remote fonts or
+  CDNs; all assets are bundled by Vite.
+- **Draft / dirty behaviour**: `applied` comes from `get_state` and
+  `state-changed`. `draft` tracks theme/refresh/display radio selections and
+  only diverges on user edits. A clean draft follows incoming applied state; a
+  dirty draft is preserved when `state-changed` arrives, while the applied
+  baseline updates underneath (so Save only sends the remaining differences
+  and Reset snaps to the latest applied state). **Save** issues only changed
+  `set_theme` / `set_refresh_time` / `set_display_mode` calls; success updates
+  applied+draft and shows a success toast; failure shows an error toast and
+  calls `get_state` to reset the UI to backend reality (also handling a partial
+  save). **Discard changes** resets draft to applied and is disabled when
+  clean/saving. Closing/hiding the window does not block or destroy the
+  webview, so an unsaved draft remains when the window is reopened from the
+  tray; `state-changed` continues to update the applied baseline.
+- **Diagnostics**: child health list, config path, `open_logs_dir` button, and
+  a raw log viewer (`tail_log(200)`) with manual refresh and auto-refresh every
+  4 s while `document.visibilityState` is visible (paused when hidden). Command
+  errors are caught and surfaced as toasts or inline messages, never unhandled
+  rejections.
+- **Quit**: the footer Quit button opens a localized confirmation dialog and
+  then invokes `quit_app` (tray Quit remains the primary path); both use the
+  same idempotent backend shutdown.
+- **Theme thumbnails**: `theme_0.jpg`..`theme_3.jpg` are 480x270 JPEGs
+  (15-20 KB each) generated from the repo LCD assets
+  `cfg/default_{1..4}_index.jpg` with a blurred background fill, e.g.:
+  ```sh
+  ffmpeg -i cfg/default_1_index.jpg -filter_complex \
+    "[0:v]split[bg][fg];[bg]scale=480:270:force_original_aspect_ratio=increase,crop=480:270,boxblur=12:1[bg];[fg]scale=480:-1[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2" \
+    -frames:v 1 crates/aster-launcher/ui/src/assets/themes/theme_0.jpg
+  ```
+  Replace them later by overwriting the same four filenames with 16:9 images
+  (keep each under ~150 KB to stay light). They are statically imported in
+  `ThemesSection.svelte` and bundled/hash-named by Vite.
+
+### i18n
+
+- `src/lib/i18n/en.json` and `vi.json` are nested JSON with **identical key
+  sets** (60 keys): `header.*`, `themes.0`..`themes.3`, `refresh.*`,
+  `display.modes.{on,off,follow}.{name,description}`, `actions.*`,
+  `diagnostics.*`, `footer.*`, `toast.*`, `errors.*`. All visible UI copy goes
+  through `$t(key, params?)` except raw log lines, child process names and
+  paths/brand version.
+- Locale selection: `localStorage["aster-launcher.locale"]` (`en`/`vi`) if
+  present, otherwise `navigator.language` starting with `vi` selects `vi`,
+  else `en`. There is no language-switcher UI in the MVP; calling
+  `setLocale('en' | 'vi')` from `lib/i18n` persists the choice and updates
+  `<html lang>`. Interpolation supports `{name}`, `{seconds}`, `{error}` etc.;
+  missing keys fall back to English then the key itself; theme labels fall back
+  to the backend-provided label.
+- `npm run verify:i18n` (also run first by `npm run check`) verifies en/vi key
+  parity, non-empty strings, dynamic theme/display keys, and literal `$t` /
+  `translate` usages in `src/`. It currently reports **60 keys** in both files
+  with identical key sets.
+
+### Build / check / dev
+
+Prerequisites: Node **>=20** + npm (engines enforced in `package.json`; tested
+with Node 24/npm 11), and Linux Tauri deps `libwebkit2gtk-4.1-dev`,
+`libgtk-3-dev`, `librsvg2-dev`, `pkg-config`, `libudev-dev`, `libdbus-1-dev`,
+C compiler. `libayatana-appindicator3-dev` is not needed with `linux-ksni`.
+Windows cross-check from Linux needs `x86_64-pc-windows-msvc` and `llvm-rc`.
+
+```sh
+cd crates/aster-launcher/ui
+npm ci
+npm run check      # verify:i18n + svelte-check --tsconfig ./tsconfig.json
+npm run build      # writes ui/dist (gitignored; not committed)
+```
+
+Plain `cargo` commands embed `ui/dist` through the default
+`custom-protocol` feature in `crates/aster-launcher/Cargo.toml`, so the
+frontend must be built first (clean checkout / CI):
+
+```sh
+# from crates/aster-launcher
+npm --prefix ui ci && npm --prefix ui run check && npm --prefix ui run build
+cargo build -p aster-launcher          # embeds ui/dist, no dev server needed
+cargo test --workspace
+cargo check -p aster-launcher --target x86_64-pc-windows-msvc
+```
+
+Optional live dev with Tauri CLI (`cargo install tauri-cli --version "^2"`):
+`cargo tauri dev` from `crates/aster-launcher`. `tauri.conf.json` sets
+`beforeDevCommand` (runs `npm run dev` in `ui/`, Vite on port 1420) with
+`devUrl: "http://localhost:1420"`, and `beforeBuildCommand` (runs
+`npm run build` in `ui/`); the Tauri CLI automatically strips the
+`custom-protocol` feature in dev mode, while plain cargo builds keep it and
+serve the bundled `ui/dist`. `ui/dist/` and `ui/node_modules/` are gitignored
+(CI and the WSL helper build them via `npm ci && npm run build`).
 
 ## IPC JSON shape (snake_case, used by `get_state`, `set_*` and `state-changed`)
 
@@ -74,7 +187,7 @@ and app icon (`aster-launcher.ico`) via `tauri-build`'s `WindowsAttributes`
 }
 ```
 
-Commands:
+Commands (typed wrappers in `ui/src/lib/api.ts`):
 
 | Command | Args | Result |
 | --- | --- | --- |
@@ -90,17 +203,5 @@ Event: `state-changed` with the same `StateDto` payload, emitted every ~2s by
 the background thread (which also refreshes `display.state` heartbeat) and
 after successful `set_*` commands. On Linux `set_display_mode("follow")` is
 accepted but normalized to `"on"` by core (matching prior tray behavior).
-
-## Build (P2)
-
-No Node/npm is required for the checked-in static page. Linux needs
-`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, `pkg-config`,
-`libudev-dev`, `libdbus-1-dev` (and a C compiler); `libayatana-appindicator3-dev`
-is not needed with `linux-ksni`. Windows cross-check from Linux needs
-`x86_64-pc-windows-msvc` target and `llvm-rc` on `PATH`.
-
-```sh
-cargo build -p aster-launcher
-cargo test --workspace
-cargo check -p aster-launcher --target x86_64-pc-windows-msvc
-```
+Capability `capabilities/default.json` grants `core:default` to the `main`
+window (enough for invoke + `event.listen`), verified in P2/P3.

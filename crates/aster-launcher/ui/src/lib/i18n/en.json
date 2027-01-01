@@ -1,0 +1,90 @@
+{
+  "app": {
+    "loading": "Loading state…"
+  },
+  "header": {
+    "title": "AOOSTAR LCD",
+    "version": "v{version}",
+    "statusAll": "All running",
+    "statusDegraded": "Degraded: {names}",
+    "summary": "Theme: {theme} · Refresh: {refresh} · Display: {display}",
+    "summaryTheme": "Theme",
+    "summaryRefresh": "Refresh",
+    "summaryDisplay": "Display"
+  },
+  "themes": {
+    "0": "Default",
+    "1": "Cyberpunk",
+    "2": "Interstellar",
+    "3": "Cartoon",
+    "sectionTitle": "Themes",
+    "previewNote": "Selection is preview only — click Save to apply it to the LCD.",
+    "thumbnailAlt": "{name} theme preview"
+  },
+  "refresh": {
+    "sectionTitle": "Refresh interval",
+    "description": "How often sensor data and the LCD update.",
+    "option": "{seconds} s",
+    "optionAria": "Refresh every {seconds} seconds"
+  },
+  "display": {
+    "sectionTitle": "Display",
+    "description": "Control the LCD panel independently of the main screen.",
+    "modes": {
+      "on": {
+        "name": "On",
+        "description": "Keep the LCD on."
+      },
+      "off": {
+        "name": "Off",
+        "description": "Turn the LCD off."
+      },
+      "follow": {
+        "name": "Follow screen state",
+        "description": "Mirror the main screen's power state."
+      }
+    }
+  },
+  "actions": {
+    "save": "Save changes",
+    "saving": "Saving…",
+    "reset": "Discard changes",
+    "retry": "Retry",
+    "dirty": "Unsaved changes",
+    "clean": "No unsaved changes"
+  },
+  "diagnostics": {
+    "sectionTitle": "Diagnostics",
+    "childrenTitle": "Child processes",
+    "noChildren": "No child processes",
+    "running": "Running",
+    "problem": "Problem",
+    "configFile": "Config file",
+    "openLogs": "Open logs folder",
+    "logTitle": "Launcher log",
+    "logRefresh": "Refresh log",
+    "logEmpty": "No log output yet.",
+    "logAutoRefresh": "Auto-refreshes every {seconds} s while visible",
+    "logError": "Could not read log: {error}"
+  },
+  "footer": {
+    "version": "Version {version}",
+    "quit": "Quit application",
+    "quitTitle": "Quit application?",
+    "quitMessage": "The LCD will be blanked and the child processes will stop. Are you sure?",
+    "cancel": "Cancel",
+    "confirmQuit": "Quit"
+  },
+  "toast": {
+    "dismiss": "Dismiss notification",
+    "saved": "Changes saved.",
+    "saveFailed": "Couldn't save changes: {error}",
+    "openLogsFailed": "Couldn't open logs folder: {error}",
+    "logFailed": "Couldn't read log: {error}",
+    "quitFailed": "Couldn't quit application: {error}",
+    "listenFailed": "Couldn't listen for state updates: {error}"
+  },
+  "errors": {
+    "loadFailed": "Couldn't load launcher state: {error}"
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "app": {
+    "loading": "Đang tải trạng thái…"
+  },
+  "header": {
+    "title": "AOOSTAR LCD",
+    "version": "v{version}",
+    "statusAll": "Tất cả đang chạy",
+    "statusDegraded": "Có sự cố: {names}",
+    "summary": "Chủ đề: {theme} · Làm mới: {refresh} · Màn hình: {display}",
+    "summaryTheme": "Chủ đề",
+    "summaryRefresh": "Làm mới",
+    "summaryDisplay": "Màn hình"
+  },
+  "themes": {
+    "0": "Mặc định",
+    "1": "Cyberpunk",
+    "2": "Interstellar",
+    "3": "Hoạt hình",
+    "sectionTitle": "Chủ đề",
+    "previewNote": "Lựa chọn chỉ là xem trước — nhấn Lưu để áp dụng lên màn hình LCD.",
+    "thumbnailAlt": "Ảnh xem trước chủ đề {name}"
+  },
+  "refresh": {
+    "sectionTitle": "Chu kỳ làm mới",
+    "description": "Tần suất cập nhật dữ liệu cảm biến và màn hình LCD.",
+    "option": "{seconds} giây",
+    "optionAria": "Làm mới mỗi {seconds} giây"
+  },
+  "display": {
+    "sectionTitle": "Màn hình",
+    "description": "Điều khiển màn hình LCD độc lập với màn hình chính.",
+    "modes": {
+      "on": {
+        "name": "Bật",
+        "description": "Luôn bật màn hình LCD."
+      },
+      "off": {
+        "name": "Tắt",
+        "description": "Tắt màn hình LCD."
+      },
+      "follow": {
+        "name": "Theo màn hình chính",
+        "description": "Sao chép trạng thái nguồn của màn hình chính."
+      }
+    }
+  },
+  "actions": {
+    "save": "Lưu thay đổi",
+    "saving": "Đang lưu…",
+    "reset": "Hoàn tác thay đổi",
+    "retry": "Thử lại",
+    "dirty": "Có thay đổi chưa lưu",
+    "clean": "Không có thay đổi"
+  },
+  "diagnostics": {
+    "sectionTitle": "Chẩn đoán",
+    "childrenTitle": "Tiến trình con",
+    "noChildren": "Không có tiến trình con",
+    "running": "Đang chạy",
+    "problem": "Có sự cố",
+    "configFile": "Tệp cấu hình",
+    "openLogs": "Mở thư mục nhật ký",
+    "logTitle": "Nhật ký trình khởi chạy",
+    "logRefresh": "Làm mới nhật ký",
+    "logEmpty": "Chưa có nội dung nhật ký.",
+    "logAutoRefresh": "Tự động làm mới mỗi {seconds} giây khi cửa sổ hiển thị",
+    "logError": "Không thể đọc nhật ký: {error}"
+  },
+  "footer": {
+    "version": "Phiên bản {version}",
+    "quit": "Thoát ứng dụng",
+    "quitTitle": "Thoát ứng dụng?",
+    "quitMessage": "Màn hình LCD sẽ tắt và các tiến trình con sẽ dừng. Bạn có chắc không?",
+    "cancel": "Hủy",
+    "confirmQuit": "Thoát"
+  },
+  "toast": {
+    "dismiss": "Đóng thông báo",
+    "saved": "Đã lưu thay đổi.",
+    "saveFailed": "Không thể lưu thay đổi: {error}",
+    "openLogsFailed": "Không thể mở thư mục nhật ký: {error}",
+    "logFailed": "Không thể đọc nhật ký: {error}",
+    "quitFailed": "Không thể thoát ứng dụng: {error}",
+    "listenFailed": "Không thể lắng nghe cập nhật trạng thái: {error}"
+  },
+  "errors": {
+    "loadFailed": "Không thể tải trạng thái trình khởi chạy: {error}"
+  }
+}

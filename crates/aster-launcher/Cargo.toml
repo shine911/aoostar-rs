@@ -9,6 +9,14 @@ authors.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# Plain `cargo build`/`cargo check`/`cargo test` enable the production asset
+# protocol by default so they serve the embedded `ui/dist` frontend (build the
+# frontend first). `cargo tauri dev` strips this feature automatically and uses
+# `devUrl` + `beforeDevCommand` instead.
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 aster-launcher-core = { path = "../aster-launcher-core" }
 serde = { version = "1.0.219", features = ["derive"] }

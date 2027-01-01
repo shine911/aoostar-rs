@@ -48,6 +48,20 @@ jobs:
       - name: Install build deps
         run: sudo apt-get update && sudo apt-get install -y pkg-config libudev-dev libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/aster-launcher/ui/package-lock.json
+
+      - name: Install frontend deps
+        working-directory: crates/aster-launcher/ui
+        run: npm ci
+
+      - name: Check and build frontend
+        working-directory: crates/aster-launcher/ui
+        run: npm run check && npm run build
+
       - uses: auguwu/clippy-action@1.4.0
         with:
           token: ${{secrets.GITHUB_TOKEN}}
@@ -87,6 +101,20 @@ jobs:
         run: |
           LLVM_DIR="$(find /usr/lib -maxdepth 2 -type d -path '/usr/lib/llvm-*/bin' -print -quit)"
           echo "$LLVM_DIR" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/aster-launcher/ui/package-lock.json
+
+      - name: Install frontend deps
+        working-directory: crates/aster-launcher/ui
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: crates/aster-launcher/ui
+        run: npm run build
 
       - name: Check Windows target
         run: cargo check -p aster-launcher --target x86_64-pc-windows-msvc
@@ -137,6 +165,20 @@ jobs:
           path: |
             target
           key: ${{ runner.os }}-cargo-target-${{ hashFiles('**/Cargo.lock') }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/aster-launcher/ui/package-lock.json
+
+      - name: Install frontend deps
+        working-directory: crates/aster-launcher/ui
+        run: npm ci
+
+      - name: Build frontend
+        working-directory: crates/aster-launcher/ui
+        run: npm run build
 
       - name: Install packaging tools
         run: cargo install cargo-deb cargo-generate-rpm --locked

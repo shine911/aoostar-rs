@@ -1,0 +1,24 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { DisplayModeValue, StateDto } from './types';
+
+export const getState = (): Promise<StateDto> => invoke<StateDto>('get_state');
+
+export const setTheme = (theme: number): Promise<StateDto> =>
+  invoke<StateDto>('set_theme', { theme });
+
+export const setRefreshTime = (secs: number): Promise<StateDto> =>
+  invoke<StateDto>('set_refresh_time', { secs });
+
+export const setDisplayMode = (mode: DisplayModeValue): Promise<StateDto> =>
+  invoke<StateDto>('set_display_mode', { mode });
+
+export const tailLog = (lines: number): Promise<string[]> =>
+  invoke<string[]>('tail_log', { lines });
+
+export const openLogsDir = (): Promise<void> => invoke<void>('open_logs_dir');
+
+export const quitApp = (): Promise<void> => invoke<void>('quit_app');
+
+export const onStateChanged = (handler: (state: StateDto) => void): Promise<UnlistenFn> =>
+  listen<StateDto>('state-changed', (event) => handler(event.payload));

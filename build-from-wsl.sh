@@ -27,7 +27,7 @@
 #      (the repo's own target/ stays untouched; nothing to chown afterwards).
 #   5. `cargo fmt` works on the HOST (no compilation needed) -- run it there.
 #   6. Cross-checking the WINDOWS target from WSL needs a Windows resource compiler:
-#      aster-launcher's build.rs (winresource) panics without `llvm-rc`.
+#      aster-launcher's build.rs (tauri-build WindowsAttributes) needs `llvm-rc`.
 #        -> apt-get install llvm  (provides /usr/lib/llvm-14/bin/llvm-rc)
 #        -> rustup target add x86_64-pc-windows-msvc
 #        -> PATH must include /usr/lib/llvm-14/bin
@@ -47,7 +47,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TOOLCHAIN="${TOOLCHAIN:-1.97}"   # must satisfy workspace rust-version = "1.88"
+TOOLCHAIN="${TOOLCHAIN:-1.97}"   # must satisfy workspace rust-version = "1.92"
 ACTION="${1:-test}"
 
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -106,6 +106,15 @@ linux_packages() {
     run_in_container "$cmd"
 }
 
+# Plain cargo builds embed crates/aster-launcher/ui/dist via Tauri's
+# custom-protocol default feature, so build the Svelte/Vite frontend first
+# (Node >=20 + npm must be available on the host).
+build_frontend() {
+    echo "== frontend check + build (host npm) =="
+    command -v npm >/dev/null || { echo "npm (Node >=20) is required to build crates/aster-launcher/ui" >&2; exit 2; }
+    (cd "$REPO_ROOT/crates/aster-launcher/ui" && npm ci && npm run check && npm run build)
+}
+
 fmt_check() {
     echo "== rustfmt check (host) =="
     if cargo fmt --all -- --check; then
@@ -121,20 +130,24 @@ fmt_check() {
 case "$ACTION" in
     test)
         fmt_check
+        build_frontend
         echo "== tests (container) =="
         run_in_container "cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo"
         ;;
     build)
         fmt_check
+        build_frontend
         echo "== build (container) =="
         run_in_container "cargo build -p aster-launcher -p aster-sysinfo"
         ;;
     windows-check)
         fmt_check
+        build_frontend
         echo "== windows-target check (container) =="
         windows_check
         ;;
     windows-build)
+        build_frontend
         echo "== real windows build (direct from WSL) =="
         windows_build
         ;;
