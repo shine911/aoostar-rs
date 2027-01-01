@@ -67,7 +67,7 @@ run_in_container() {
         debian:bookworm-slim \
         bash -lc "
             apt-get update -qq >/dev/null 2>&1 &&
-            apt-get install -y -qq gcc curl libdbus-1-dev $extra_pkgs >/dev/null 2>&1 &&
+            apt-get install -y -qq gcc curl pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev $extra_pkgs >/dev/null 2>&1 &&
             curl -sSf https://sh.rustup.rs -o /tmp/rustup.sh &&
             sh /tmp/rustup.sh -y --profile minimal --default-toolchain $TOOLCHAIN >/dev/null 2>&1 &&
             export PATH=\"\$HOME/.cargo/bin${extra_path:+:$extra_path}:\$PATH\" &&

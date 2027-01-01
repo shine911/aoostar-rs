@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AOOSTAR LCD Launcher</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: #12151c;
+      color: #e7ecf5;
+    }
+    main { max-width: 760px; margin: 0 auto; padding: 20px 24px 28px; }
+    header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+    h1 { font-size: 20px; margin: 0; font-weight: 650; }
+    .muted { color: #95a2b8; font-size: 12px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .card { background: #1b202b; border: 1px solid #2a3242; border-radius: 10px; padding: 12px 14px; }
+    .card h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: #9fb0cc; font-weight: 600; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      font: inherit;
+      font-size: 13px;
+      color: #eef3ff;
+      background: #273043;
+      border: 1px solid #3a465e;
+      border-radius: 7px;
+      padding: 6px 10px;
+      cursor: pointer;
+    }
+    button:hover { background: #313d54; }
+    button.active { background: #2d6cdf; border-color: #4a86f7; }
+    button.danger { background: #6b2530; border-color: #983847; }
+    button.danger:hover { background: #81303d; }
+    .children { display: grid; gap: 6px; font-size: 13px; }
+    .child { display: flex; justify-content: space-between; align-items: center; }
+    .pill { border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; }
+    .ok { background: #1d4d36; color: #bff7d6; }
+    .down { background: #5b2a2f; color: #ffd5d8; }
+    .paths { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #aab7cc; word-break: break-all; display: grid; gap: 4px; margin-bottom: 8px; }
+    pre#log {
+      background: #0c0f15;
+      border: 1px solid #252c3a;
+      border-radius: 8px;
+      padding: 10px;
+      margin: 10px 0 0;
+      max-height: 210px;
+      overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #c7d3e8;
+    }
+    #error { color: #ffb4bd; font-size: 12px; min-height: 16px; margin: 10px 0 0; }
+    footer { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; gap: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>AOOSTAR LCD Launcher</h1>
+      <span class="muted" id="meta">Connecting…</span>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>Theme</h2>
+        <div class="row" id="themes"></div>
+      </section>
+      <section class="card">
+        <h2>Refresh interval</h2>
+        <div class="row" id="refresh"></div>
+      </section>
+      <section class="card">
+        <h2>Display</h2>
+        <div class="row" id="display"></div>
+      </section>
+      <section class="card">
+        <h2>Children</h2>
+        <div class="children" id="children"></div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top: 12px;">
+      <h2>Paths</h2>
+      <div class="paths" id="paths"></div>
+      <button id="open-logs">Open logs folder</button>
+    </section>
+
+    <section class="card" style="margin-top: 12px;">
+      <h2>Launcher log (tail)</h2>
+      <div class="row">
+        <button id="refresh-log">Refresh log</button>
+      </div>
+      <pre id="log"></pre>
+    </section>
+
+    <p id="error" role="alert"></p>
+
+    <footer>
+      <span class="muted">Tauri v2 backend verification page (P2)</span>
+      <button class="danger" id="quit">Quit launcher</button>
+    </footer>
+  </main>
+
+  <script>
+    const { invoke } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+
+    let currentState = null;
+
+    function showError(err) {
+      document.getElementById("error").textContent = err ? String(err) : "";
+    }
+
+    function makeButton(label, active, onClick) {
+      const button = document.createElement("button");
+      button.textContent = label;
+      if (active) button.classList.add("active");
+      button.addEventListener("click", onClick);
+      return button;
+    }
+
+    async function syncAction(promise) {
+      showError("");
+      try {
+        const state = await promise;
+        if (state) render(state);
+      } catch (err) {
+        showError(err);
+      }
+    }
+
+    function render(state) {
+      currentState = state;
+      document.getElementById("meta").textContent =
+        `v${state.version} · ${state.platform} · config ${state.config_exists ? "present" : "default"}`;
+
+      const themes = document.getElementById("themes");
+      themes.replaceChildren(
+        ...state.theme.options.map((opt) =>
+          makeButton(opt.label, opt.index === state.theme.current, () =>
+            syncAction(invoke("set_theme", { theme: opt.index }))
+          )
+        )
+      );
+
+      const refresh = document.getElementById("refresh");
+      refresh.replaceChildren(
+        ...state.refresh.options.map((secs) =>
+          makeButton(`${secs}s`, secs === state.refresh.current, () =>
+            syncAction(invoke("set_refresh_time", { secs }))
+          )
+        )
+      );
+
+      const display = document.getElementById("display");
+      display.replaceChildren(
+        ...state.display.options.map((opt) =>
+          makeButton(opt.label, opt.value === state.display.current, () =>
+            syncAction(invoke("set_display_mode", { mode: opt.value }))
+          )
+        )
+      );
+
+      const children = document.getElementById("children");
+      children.replaceChildren(
+        ...state.children.map((child) => {
+          const row = document.createElement("div");
+          row.className = "child";
+          const name = document.createElement("span");
+          name.textContent = child.name;
+          const pill = document.createElement("span");
+          pill.className = "pill " + (child.healthy ? "ok" : "down");
+          pill.textContent = child.healthy ? "healthy" : "down";
+          row.append(name, pill);
+          return row;
+        })
+      );
+
+      const paths = document.getElementById("paths");
+      paths.replaceChildren();
+      const configLine = document.createElement("div");
+      configLine.textContent = `config: ${state.paths.config}`;
+      const logsLine = document.createElement("div");
+      logsLine.textContent = `logs:   ${state.paths.logs}`;
+      paths.append(configLine, logsLine);
+    }
+
+    async function refreshState() {
+      try {
+        render(await invoke("get_state"));
+        showError("");
+      } catch (err) {
+        showError(err);
+      }
+    }
+
+    async function refreshLog() {
+      try {
+        const lines = await invoke("tail_log", { lines: 100 });
+        document.getElementById("log").textContent =
+          lines.length ? lines.join("\n") : "(log is empty)";
+        showError("");
+      } catch (err) {
+        showError(err);
+      }
+    }
+
+    document.getElementById("open-logs").addEventListener("click", () =>
+      syncAction(invoke("open_logs_dir"))
+    );
+    document.getElementById("refresh-log").addEventListener("click", refreshLog);
+    document.getElementById("quit").addEventListener("click", () =>
+      syncAction(invoke("quit_app"))
+    );
+
+    listen("state-changed", (event) => render(event.payload)).catch(showError);
+    refreshState().then(refreshLog);
+  </script>
+</body>
+</html>

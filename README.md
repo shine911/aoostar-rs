@@ -161,7 +161,10 @@ Tray settings.
 <summary>Development builds and checks</summary>
 
 For a Linux checkout, install the distribution's Rust, C compiler,
-`pkg-config`, libudev development files, and D-Bus development files. Then:
+`pkg-config`, libudev and D-Bus development files, and the Tauri v2 WebKitGTK
+stack (`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`; Linux only).
+The launcher's P2 frontend is a checked-in static HTML page, so no Node/npm
+build step is required. Then:
 
 ```bash
 cargo build --release

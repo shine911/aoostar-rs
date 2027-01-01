@@ -4,141 +4,152 @@
 #![deny(unsafe_code)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-#[cfg(target_os = "linux")]
-use aster_launcher_core::paths;
-use aster_launcher_core::{config, display, logging, process};
-#[cfg(windows)]
-use aster_launcher_core::{job, power};
-#[cfg(any(windows, target_os = "linux"))]
+mod commands;
+mod shutdown;
+mod state;
 mod tray;
 
+use aster_launcher_core::display;
+use aster_launcher_core::logging;
+use aster_launcher_core::process;
+#[cfg(windows)]
+use aster_launcher_core::{job, power};
+use state::{LauncherState, PlatformLayout};
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{Manager, WindowEvent};
+
 fn main() {
-    #[cfg(windows)]
-    windows_main();
-
-    #[cfg(target_os = "linux")]
-    linux_main();
-
-    #[cfg(not(any(windows, target_os = "linux")))]
-    std::process::exit(1);
-}
-
-/// `ERROR_SHARING_VIOLATION` / `ERROR_LOCK_VIOLATION`: what opening the lock
-/// file fails with while another live instance holds it.
-#[cfg(windows)]
-const SHARING_VIOLATION_CODES: [i32; 2] = [32, 33];
-
-/// Opens `path` as this process's single-instance lock. The returned handle
-/// must be kept alive for as long as the lock should be held.
-///
-/// Uses a share mode of 0 (deny all sharing) rather than `create_new`:
-/// `create_new` keys off the *existence* of the file, so a lock file left
-/// behind by a crashed instance would lock out every future launch until
-/// someone deleted it by hand. Denying sharing instead keys off the *open
-/// handle*, which Windows releases automatically when the owning process
-/// exits for any reason (clean exit, panic, kill, crash) — so a stale lock
-/// file is reclaimed on the next launch, while a genuine second instance
-/// fails with `ERROR_SHARING_VIOLATION`.
-#[cfg(windows)]
-fn acquire_instance_lock(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    use std::io::Write;
-    use std::os::windows::fs::OpenOptionsExt;
-
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .share_mode(0)
-        .open(path)?;
-
-    // Best-effort diagnostics only; the lock is the handle, not the contents.
-    let _ = write!(file, "{}", std::process::id());
-    Ok(file)
-}
-
-#[cfg(windows)]
-fn windows_main() {
-    use std::sync::Arc;
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-
-    let base_dir = std::env::current_exe()
-        .expect("cannot resolve current exe path")
-        .parent()
-        .expect("exe has no parent directory")
-        .to_path_buf();
-
-    std::fs::create_dir_all(base_dir.join("logs")).ok();
-    let launcher_log = base_dir.join("logs").join("launcher.log");
-
-    // Single-instance guard: two launchers would fight over the same serial
-    // port, the same sensor files and the same logs (an accidental
-    // double-click is easy — nothing is visible for the first second or
-    // two). The handle is held (via `_instance_lock`) for the rest of this
-    // function, so the lock lives exactly as long as this process does.
-    let _instance_lock = match acquire_instance_lock(&base_dir.join(".launcher.lock")) {
-        Ok(file) => Some(file),
-        Err(err) if SHARING_VIOLATION_CODES.contains(&err.raw_os_error().unwrap_or(0)) => {
+    // Single-instance plugin: registered first so a second launch forwards
+    // its args to the running app (which shows/focuses the window) and
+    // exits before starting a second supervisor. On Linux it owns a D-Bus
+    // name derived from the bundle identifier; on Windows a named mutex +
+    // hidden window. This replaces the old fs2 / share-mode locks.
+    let single_instance = tauri_plugin_single_instance::init(|app, args, cwd| {
+        if let Some(state) = app.try_state::<LauncherState>() {
             logging::append_line(
-                &launcher_log,
-                "another aster-launcher instance already holds .launcher.lock — exiting without starting children",
-            );
-            return;
-        }
-        // Anything else (odd ACL on base_dir, read-only media, ...) is not
-        // evidence of a second instance, so don't refuse to start over it —
-        // just note that this run is unguarded.
-        Err(err) => {
-            logging::append_line(
-                &launcher_log,
+                &state.log_path,
                 &format!(
-                    "could not create .launcher.lock ({err}) — continuing without single-instance protection"
+                    "single-instance: secondary launch args={args:?} cwd={cwd}; focusing existing window"
                 ),
             );
-            None
         }
-    };
+        tray::show_main_window(app);
+    });
 
-    // Rotate launcher.log (never truncated, the launcher runs 24/7) only
-    // after the single-instance check, so an accidental second launch
-    // cannot rotate the log out from under the running instance.
-    logging::rotate_if_larger(&launcher_log, logging::MAX_LOG_BYTES);
+    let builder = tauri::Builder::default()
+        .plugin(single_instance)
+        .invoke_handler(tauri::generate_handler![
+            commands::get_state,
+            commands::set_theme,
+            commands::set_refresh_time,
+            commands::set_display_mode,
+            commands::tail_log,
+            commands::open_logs_dir,
+            commands::quit_app,
+        ])
+        .setup(|app| {
+            if let Err(err) = setup_supervisor(app) {
+                // Never leave an invisible elevated process behind: surface
+                // setup errors to the log and exit.
+                eprintln!("aster-launcher setup failed: {err}");
+                return Err(err);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                if let Some(state) = app.try_state::<LauncherState>() {
+                    if state.tray_available.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                        logging::append_line(
+                            &state.log_path,
+                            "window: close requested -> hidden to tray (process stays alive)",
+                        );
+                    } else {
+                        // Without a tray, hiding would strand the process with
+                        // no visible surface; shut down through the shared
+                        // path instead.
+                        api.prevent_close();
+                        logging::append_line(
+                            &state.log_path,
+                            "window: close requested without tray -> shutting down",
+                        );
+                        shutdown::start_shutdown(app);
+                    }
+                } else {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        });
 
-    let cfg = config::LauncherConfig::load(&base_dir.join("launcher.toml"));
-    let config_path = base_dir.join("launcher.toml");
-    // Shared, mutable child specs: the tray's refresh menu rewrites them and
-    // restarts the children, whose watchers re-read the specs on every spawn.
-    let specs: Arc<Mutex<Vec<process::ChildSpec>>> =
-        Arc::new(Mutex::new(process::child_specs(&base_dir, &cfg)));
+    let app = builder
+        .build(tauri::generate_context!())
+        .expect("failed to build aster-launcher");
+    app.run(|app_handle, event| match event {
+        tauri::RunEvent::ExitRequested { api, code, .. } => {
+            let shutting_down = app_handle
+                .try_state::<LauncherState>()
+                .map(|state| state.shutting_down.load(Ordering::SeqCst))
+                .unwrap_or(true);
+            if code.is_none() && !shutting_down {
+                // An exit requested from outside the shared shutdown path
+                // (e.g. OS close request) still runs the full cleanup.
+                api.prevent_exit();
+                shutdown::start_shutdown(app_handle);
+            }
+        }
+        tauri::RunEvent::Exit => {
+            if let Some(state) = app_handle.try_state::<LauncherState>() {
+                logging::append_line(&state.log_path, "app: exit event");
+            }
+        }
+        _ => {}
+    });
+}
+
+fn setup_supervisor(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let layout = PlatformLayout::prepare();
+    let config_path = layout.config_path();
+    let log_path = layout.log_path();
+    let logs_dir = layout.logs_dir();
+    let _ = std::fs::create_dir_all(&logs_dir);
+
+    // Rotate once per launch before any supervisor activity (same as before;
+    // the single-instance plugin has already claimed the instance lock).
+    logging::rotate_if_larger(&log_path, logging::MAX_LOG_BYTES);
+    layout.provision_config(&log_path);
+    let cfg = layout.load_config(&config_path, &log_path);
+
+    let specs: Arc<Mutex<Vec<process::ChildSpec>>> = Arc::new(Mutex::new(layout.build_specs(&cfg)));
     let current_refresh = Arc::new(AtomicU16::new(cfg.sysinfo_refresh_effective()));
-    // Active theme for the tray "Themes" check mark; Default (0) is the
-    // effective fallback when launcher.toml does not configure a theme.
     let current_theme = Arc::new(AtomicU16::new(cfg.theme.unwrap_or(0)));
 
-    // LCD display control (tray "Display" sub-menu): writes
-    // cfg/display.state for asterctl to poll, and starts the follow
-    // screen-state watcher. Created before the children so asterctl reads
-    // the persisted state (e.g. a manual "Off") on its very first poll.
     let display = display::DisplayControl::new(
         cfg.display_mode_effective(),
-        base_dir.join("cfg").join("display.state"),
-        launcher_log.clone(),
+        layout.display_state_file(),
+        log_path.clone(),
     );
 
-    // Kill-on-close job for the sensor children, created before the first
-    // spawn so a crashed or killed launcher takes aster-sysinfo and
-    // HwBridge down with it instead of orphaning them (see job.rs).
-    job::init(&launcher_log);
+    // Kill-on-close job for the sensor children on Windows (no-op elsewhere
+    // in the binary; Linux uses PR_SET_PDEATHSIG from core's spawn path).
+    #[cfg(windows)]
+    job::init(&log_path);
 
     let quit = Arc::new(AtomicBool::new(false));
     let suspended = Arc::new(AtomicBool::new(false));
-    // Set once the shutdown sequence has started (display-state write +
-    // grace): the child watchers wait for it before force-killing on quit,
-    // so asterctl has time to blank the LCD (see process.rs).
     let shutting_down = Arc::new(AtomicBool::new(false));
-    let mut handles: Vec<process::ChildHandle> = Vec::with_capacity(3);
-    let mut watchers: Vec<std::thread::JoinHandle<()>> = Vec::with_capacity(3);
-    for index in 0..3 {
+
+    let child_count = specs.lock().map(|specs| specs.len()).unwrap_or(0);
+    let mut handles = Vec::with_capacity(child_count);
+    let mut watchers = Vec::with_capacity(child_count);
+    for index in 0..child_count {
         let (handle, watcher) = process::spawn_and_watch(
             index,
             specs.clone(),
@@ -150,157 +161,138 @@ fn windows_main() {
         watchers.push(watcher);
     }
 
-    // Power monitor: blanks the LCD (CloseTFT) and kills children on
-    // sleep, respawns them after wake. The thread is a daemon (see
-    // `power::start`) and is never joined.
+    // Power monitor on Windows: blanks the LCD and kills children on sleep,
+    // re-enumerates the UART and respawns after wake. Daemon thread.
+    #[cfg(windows)]
     let _power_thread = power::start(
         suspended.clone(),
         Arc::new(handles.clone()),
         display.clone(),
         cfg.restart_uart_on_resume,
-        base_dir.join("cfg").join("uart.stuck"),
+        layout.stuck_file(),
         quit.clone(),
-        launcher_log.clone(),
+        log_path.clone(),
     );
 
-    tray::run(
-        &handles,
+    logging::append_line(
+        &log_path,
+        &format!(
+            "launcher: supervisor started on {} (children={child_count})",
+            std::env::consts::OS
+        ),
+    );
+
+    app.manage(LauncherState {
+        layout,
+        config_path,
+        log_path: log_path.clone(),
+        logs_dir,
         specs,
+        handles,
+        watchers: Mutex::new(Some(watchers)),
+        display,
+        quit,
+        shutting_down,
         current_refresh,
         current_theme,
-        display.clone(),
-        quit.clone(),
-        &launcher_log,
-        &config_path,
-        &base_dir,
-    );
+        tray_available: AtomicBool::new(false),
+    });
 
-    // tray::run returned because quit was set (Quit clicked) or because
-    // the tray icon could not be created at all. Start the shutdown
-    // sequence: first tell the watchers the sequence has begun and blank
-    // the LCD (write "off" to the state file), then wait the grace period
-    // so asterctl — which re-polls the state file every ~1s — applies the
-    // display-off before any child is killed. After the grace, `kill_all`
-    // stops the children immediately; the watchers then force-kill any
-    // child that survived it (respawn race or a failed TerminateProcess),
-    // so none of them can outlive the launcher.
-    quit.store(true, Ordering::SeqCst);
-    shutting_down.store(true, Ordering::SeqCst);
-    display.force_off();
-    std::thread::sleep(std::time::Duration::from_secs(
-        process::QUIT_KILL_GRACE_SECS,
-    ));
-    process::kill_all(&handles, &launcher_log);
+    #[cfg(target_os = "linux")]
+    start_signal_handler(app.handle().clone(), log_path.clone());
 
-    // Then wait for each watcher thread to actually observe `quit` and exit.
-    // Without this, `main` could return — tearing the process down — while a
-    // watcher is mid-spawn, leaving a hidden elevated child orphaned. The
-    // watcher loop breaks on `quit` at every step (including inside its
-    // restart/backoff delays), so these joins return promptly.
-    for watcher in watchers {
-        let _ = watcher.join();
+    let tray_ok = match tray::build_tray(app) {
+        Ok(()) => {
+            app.state::<LauncherState>()
+                .tray_available
+                .store(true, Ordering::SeqCst);
+            logging::append_line(
+                &log_path,
+                "tray: icon created (Quit menu only; left click shows window)",
+            );
+            true
+        }
+        Err(err) => {
+            logging::append_line(
+                &log_path,
+                &format!("tray: failed to create tray icon: {err}; showing window as fallback"),
+            );
+            tray::show_main_window(app.handle());
+            false
+        }
+    };
+
+    if tray_ok {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.hide();
+            logging::append_line(&log_path, "window: created hidden");
+        }
+    } else if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+        logging::append_line(&log_path, "window: shown as tray-less fallback");
     }
+
+    // Background heartbeat + state broadcast: replaces the old blocking tray
+    // poll loop. Refreshes cfg/display.state (asterctl's launcher-death
+    // watchdog) and emits the StateDto every ~2s without blocking Tauri's
+    // event loop.
+    let event_handle = app.handle().clone();
+    let event_log_path = log_path.clone();
+    match std::thread::Builder::new()
+        .name("state-events".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                let Some(state) = event_handle.try_state::<LauncherState>() else {
+                    break;
+                };
+                if state.quit.load(Ordering::SeqCst) {
+                    break;
+                }
+                state.display.heartbeat();
+                state::emit_state(&event_handle, state.inner());
+            }
+        }) {
+        Ok(_) => {}
+        Err(err) => logging::append_line(
+            &event_log_path,
+            &format!("state-events: failed to start background thread: {err}"),
+        ),
+    }
+
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
-fn linux_main() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex};
-    let paths = paths::LauncherPaths::linux();
-    for dir in [
-        &paths.config,
-        &paths.state,
-        &paths.runtime,
-        &paths.logs,
-        &paths.sensors,
-    ] {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let log = paths.launcher_log();
-    let lock_file = match std::fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .open(&paths.lock)
-    {
-        Ok(f) => f,
-        Err(e) => {
-            logging::append_line(&log, &format!("cannot open instance lock: {e}"));
-            return;
-        }
-    };
-    if fs2::FileExt::try_lock_exclusive(&lock_file).is_err() {
-        logging::append_line(&log, "another aster-launcher instance is already running");
-        return;
-    }
-    let _instance_lock = lock_file;
-    // Rotate only once the instance lock is held (see windows_main).
-    logging::rotate_if_larger(&log, logging::MAX_LOG_BYTES);
-    let config_path = paths.launcher_config();
-    if !config_path.exists() {
-        let default = paths.assets.join("launcher.default.toml");
-        match std::fs::read_to_string(&default) {
-            Ok(text) => {
-                if let Err(err) = std::fs::write(&config_path, text) {
-                    logging::append_line(
-                        &log,
-                        &format!("cannot provision {}: {err}", config_path.display()),
-                    );
+fn start_signal_handler(app: tauri::AppHandle, log_path: PathBuf) {
+    let spawn_log_path = log_path.clone();
+    let spawn = std::thread::Builder::new()
+        .name("signal-handler".into())
+        .spawn(move || {
+            match signal_hook::iterator::Signals::new([
+                signal_hook::consts::SIGINT,
+                signal_hook::consts::SIGTERM,
+            ]) {
+                Ok(mut signals) => {
+                    for signal in signals.forever() {
+                        logging::append_line(
+                            &log_path,
+                            &format!("signal: received signal {signal}; shutting down"),
+                        );
+                        shutdown::start_shutdown(&app);
+                    }
                 }
+                Err(err) => logging::append_line(
+                    &log_path,
+                    &format!("signal: failed to install SIGINT/SIGTERM handler: {err}"),
+                ),
             }
-            Err(err) => logging::append_line(
-                &log,
-                &format!("cannot read packaged defaults {}: {err}", default.display()),
-            ),
-        }
-    }
-    let cfg = config::LauncherConfig::load_with_log(&config_path, &log);
-    let specs = Arc::new(Mutex::new(process::linux_child_specs(&paths, &cfg)));
-    let quit = Arc::new(AtomicBool::new(false));
-    let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, quit.clone());
-    let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, quit.clone());
-    let shutting_down = Arc::new(AtomicBool::new(false));
-    let suspended = Arc::new(AtomicBool::new(false));
-    let display = display::DisplayControl::new(
-        cfg.display_mode_effective(),
-        paths.display_state.clone(),
-        log.clone(),
-    );
-    let mut handles = Vec::new();
-    let mut watchers = Vec::new();
-    let child_count = specs.lock().map(|s| s.len()).unwrap_or(0);
-    for i in 0..child_count {
-        let (h, w) = process::spawn_and_watch(
-            i,
-            specs.clone(),
-            quit.clone(),
-            suspended.clone(),
-            shutting_down.clone(),
+        });
+    if let Err(err) = spawn {
+        logging::append_line(
+            &spawn_log_path,
+            &format!("signal: failed to start signal handler thread: {err}"),
         );
-        handles.push(h);
-        watchers.push(w);
-    }
-    tray::run_linux(
-        &handles,
-        specs,
-        Arc::new(std::sync::atomic::AtomicU16::new(
-            cfg.sysinfo_refresh_effective(),
-        )),
-        Arc::new(std::sync::atomic::AtomicU16::new(cfg.theme.unwrap_or(0))),
-        display.clone(),
-        quit.clone(),
-        &log,
-        &config_path,
-        &paths,
-    );
-    quit.store(true, Ordering::SeqCst);
-    shutting_down.store(true, Ordering::SeqCst);
-    display.force_off();
-    std::thread::sleep(std::time::Duration::from_secs(
-        process::QUIT_KILL_GRACE_SECS,
-    ));
-    process::kill_all(&handles, &log);
-    for w in watchers {
-        let _ = w.join();
     }
 }

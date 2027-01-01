@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "aster-launcher",
+  "version": "0.1.0",
+  "identifier": "io.github.shine911.aoostar",
+  "build": {
+    "frontendDist": "./ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "AOOSTAR LCD Launcher",
+        "width": 720,
+        "height": 620,
+        "minWidth": 520,
+        "minHeight": 420,
+        "visible": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["icons/icon.png"]
+  }
+}

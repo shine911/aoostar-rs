@@ -8,9 +8,9 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 - Stack: Rust (edition 2024, `rust-version = "1.92"`, workspace `members = ["crates/*"]`); Windows uses
   `aster-launcher.exe` (tray icon) to run all children hidden + elevated; C# `.NET Framework` for `HwBridge.exe`.
 - Entry points: `crates/asterctl` (LCD control, sensor panels), `crates/aster-sysinfo` (sensor provider → text
-  files in `cfg/sensors/`), `crates/aster-launcher` (Windows-only supervisor), `crates/asterctl-lcd` (serial
-  protocol library), `crates/aster-hwstats` (shared-memory sensor protocol), `hwbridge/HwBridge.cs`
-  (Windows-only hardware sensors).
+  files in `cfg/sensors/`), `crates/aster-launcher` (Tauri v2 supervisor/tray shell), `crates/aster-launcher-core`
+  (shared supervisor/config/display/power library), `crates/asterctl-lcd` (serial protocol library),
+  `crates/aster-hwstats` (shared-memory sensor protocol), `hwbridge/HwBridge.cs` (Windows-only hardware sensors).
 - Runtime config: `dist/launcher.toml` (built from `windows/launcher.default.toml`). `dist/` is gitignored
   (output of `windows/package-dist.ps1`).
 
@@ -42,8 +42,12 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
   child supervision/restart backoff (`process.rs`), kill-on-close job/PDEATHSIG (`job.rs`), Windows power
   sleep/resume + UART re-enumeration (`power.rs`, `device.rs`), logging (`logging.rs`), and shared
   refresh/theme/display actions (`actions.rs`).
-- `crates/aster-launcher` — OS tray binary: Windows/KDE tray menu (`tray.rs`), single-instance lock and
-  startup/shutdown wiring (`main.rs`); delegates supervision to `aster-launcher-core`.
+- `crates/aster-launcher` — Tauri v2 app shell: tray icon with only Quit + left-click window show
+  (`tray.rs`), managed supervisor state + snake_case `StateDto` IPC schema (`state.rs`), Tauri commands
+  (`commands.rs`), idempotent shared shutdown (`shutdown.rs`), single-instance via
+  `tauri-plugin-single-instance` (`main.rs`), static verification frontend (`ui/index.html`, P2; Svelte in P3).
+  Delegates supervision to `aster-launcher-core`; Linux needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
+  `librsvg2-dev` (no Node needed until P3).
 - `crates/aster-hwstats` — shared-memory sensor protocol (named region `AOOSTAR_HW_STATS`, two fixed
   producer slots, per-slot header `magic/version/sequence/timestamp_ms` + `label: value` payload). Windows
   backend is a pagefile-backed named file mapping (`CreateFileMappingW`/`MapViewOfFile`, matching C#
