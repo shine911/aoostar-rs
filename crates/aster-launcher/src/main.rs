@@ -56,6 +56,7 @@ fn main() {
             commands::set_display_mode,
             commands::tail_log,
             commands::open_logs_dir,
+            commands::open_url,
             commands::quit_app,
         ])
         .setup(|app| {

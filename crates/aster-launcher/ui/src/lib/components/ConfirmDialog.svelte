@@ -24,17 +24,17 @@
       aria-describedby="quit-dialog-message"
       tabindex="-1"
     >
-      <h2 id="quit-dialog-title" class="modal-title">{$t('footer.quitTitle')}</h2>
-      <p id="quit-dialog-message" class="modal-message muted">{$t('footer.quitMessage')}</p>
+      <h2 id="quit-dialog-title" class="modal-title">{$t('quit.title')}</h2>
+      <p id="quit-dialog-message" class="modal-message">{$t('quit.message')}</p>
       <div class="modal-actions">
-        <button id="cancel-quit" type="button" class="btn secondary" onclick={onCancel} disabled={quitting}>
-          {$t('footer.cancel')}
+        <button id="cancel-quit" type="button" class="btn" onclick={onCancel} disabled={quitting}>
+          {$t('quit.cancel')}
         </button>
         <button id="confirm-quit" type="button" class="btn danger" onclick={onConfirm} disabled={quitting}>
           {#if quitting}
             <span class="spinner small" aria-hidden="true"></span>
           {/if}
-          {$t('footer.confirmQuit')}
+          {$t('quit.confirm')}
         </button>
       </div>
     </div>

@@ -2,6 +2,7 @@
   import type { StateDto } from '../types';
   import { t } from '../i18n';
   import { modeLabel, themeLabel } from '../labels';
+  import { formatAppVersion } from '../version';
 
   let { state }: { state: StateDto } = $props();
 
@@ -13,16 +14,16 @@
 
 <header class="app-header">
   <div class="brand">
-    <div class="brand-mark" aria-hidden="true">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8">
-        <rect x="2.5" y="4.5" width="19" height="12.5" rx="2.2" />
-        <path d="M8 20.5h8M12 17v3.5" stroke-linecap="round" />
-        <path d="M7 10.5h2.2M10.9 10.5h2.2M14.8 10.5H17" stroke-linecap="round" />
+    <span class="app-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4" width="18" height="12" rx="2" />
+        <path d="M8 20h8" />
+        <path d="M12 16v4" />
       </svg>
-    </div>
+    </span>
     <div class="brand-copy">
       <h1 class="app-title">{$t('header.title')}</h1>
-      <p class="header-summary muted">
+      <p class="header-summary">
         {$t('header.summary', {
           theme: themeLabel(
             $t,
@@ -42,15 +43,15 @@
     </div>
   </div>
 
-  <div class="header-meta">
-    <span class="version-chip">{$t('header.version', { version: state.version })}</span>
-    <span class={{ 'status-chip': true, degraded: !allHealthy }} role="status">
-      <span class="chip-dot" aria-hidden="true"></span>
+  <div class="badges">
+    <span class={{ 'badge status': true, degraded: !allHealthy }} role="status">
+      <span class="dot" aria-hidden="true"></span>
       {#if allHealthy}
         {$t('header.statusAll')}
       {:else}
         {$t('header.statusDegraded', { names: degradedNames.join(', ') })}
       {/if}
     </span>
+    <span class="badge version">{formatAppVersion(state.version)}</span>
   </div>
 </header>

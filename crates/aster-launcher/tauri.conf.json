@@ -22,13 +22,12 @@
       {
         "label": "main",
         "title": "AOOSTAR LCD Launcher",
-        "width": 900,
-        "height": 640,
-        "minWidth": 720,
-        "minHeight": 560,
+        "width": 920,
+        "height": 660,
         "visible": false,
         "center": true,
-        "resizable": true
+        "resizable": false,
+        "maximizable": false
       }
     ],
     "security": {

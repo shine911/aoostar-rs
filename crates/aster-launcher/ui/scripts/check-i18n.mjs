@@ -77,6 +77,9 @@ for (const key of [
   'display.modes.off.description',
   'display.modes.follow.name',
   'display.modes.follow.description',
+  'about.roles.zehnm',
+  'about.roles.shine911',
+  'about.roles.modhack',
 ]) {
   if (!en.has(key)) errors.push(`en is missing dynamic key: ${key}`);
   if (!vi.has(key)) errors.push(`vi is missing dynamic key: ${key}`);

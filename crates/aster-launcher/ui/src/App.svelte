@@ -5,19 +5,29 @@
     getState,
     onStateChanged,
     openLogsDir,
+    openUrl,
     quitApp,
     setDisplayMode,
     setRefreshTime,
     setTheme,
     tailLog,
   } from './lib/api';
-  import type { DisplayModeValue, Draft, DraftChanges, StateDto, ToastMessage } from './lib/types';
+  import type {
+    DisplayModeValue,
+    Draft,
+    DraftChanges,
+    StateDto,
+    TabId,
+    ToastMessage,
+  } from './lib/types';
   import { t, translate } from './lib/i18n';
   import Header from './lib/components/Header.svelte';
+  import TabBar from './lib/components/TabBar.svelte';
   import ThemesSection from './lib/components/ThemesSection.svelte';
   import RefreshSection from './lib/components/RefreshSection.svelte';
   import DisplaySection from './lib/components/DisplaySection.svelte';
-  import DiagnosticsSection from './lib/components/DiagnosticsSection.svelte';
+  import LogsPanel from './lib/components/LogsPanel.svelte';
+  import AboutPanel from './lib/components/AboutPanel.svelte';
   import Toast from './lib/components/Toast.svelte';
   import ConfirmDialog from './lib/components/ConfirmDialog.svelte';
 
@@ -32,6 +42,8 @@
   let logLines = $state<string[]>([]);
   let logLoading = $state(false);
   let logError = $state<string | null>(null);
+  let logUpdatedAt = $state<number | null>(null);
+  let activeTab = $state<TabId>('home');
   let toast = $state<ToastMessage | null>(null);
   let confirmQuit = $state(false);
   let quitting = $state(false);
@@ -47,15 +59,16 @@
     };
   }
 
-  function isDirty(d: Draft, a: StateDto): boolean {
-    return (
-      d.theme !== a.theme.current ||
-      d.refresh !== a.refresh.current ||
-      d.display !== a.display.current
-    );
+  function countChanges(d: Draft, a: StateDto): number {
+    let count = 0;
+    if (d.theme !== a.theme.current) count += 1;
+    if (d.refresh !== a.refresh.current) count += 1;
+    if (d.display !== a.display.current) count += 1;
+    return count;
   }
 
-  const dirty = $derived(applied && draft ? isDirty(draft, applied) : false);
+  const dirtyCount = $derived(applied && draft ? countChanges(draft, applied) : 0);
+  const dirty = $derived(dirtyCount > 0);
 
   function errorMessage(error: unknown): string {
     if (typeof error === 'string') return error;
@@ -96,7 +109,7 @@
    * while the applied baseline updates underneath it.
    */
   function applyIncoming(next: StateDto) {
-    const wasDirty = applied && draft ? isDirty(draft, applied) : false;
+    const wasDirty = applied && draft ? countChanges(draft, applied) > 0 : false;
     applied = next;
     if (!draft || !wasDirty) {
       draft = draftFromState(next);
@@ -191,6 +204,7 @@
     try {
       logLines = await tailLog(200);
       logError = null;
+      logUpdatedAt = Date.now();
     } catch (error) {
       const message = errorMessage(error);
       logError = message;
@@ -226,6 +240,14 @@
       showToast('error', translate('toast.openLogsFailed', { error: errorMessage(error) }));
     } finally {
       openingLogs = false;
+    }
+  }
+
+  async function openExternal(url: string) {
+    try {
+      await openUrl(url);
+    } catch (error) {
+      showToast('error', translate('toast.openLinkFailed', { error: errorMessage(error) }));
     }
   }
 
@@ -307,79 +329,83 @@
 <div class="app-shell">
   {#if applied && draft}
     <Header state={applied} />
+    <TabBar active={activeTab} onSelect={(tab) => (activeTab = tab)} />
 
-    <main class="app-main">
-      <ThemesSection
-        options={applied.theme.options}
-        selected={draft.theme}
-        disabled={saving}
-        onChange={(index) => updateDraft({ theme: index })}
-      />
+    <main class="main">
+      {#if activeTab === 'home'}
+        <div class="panel panel-home" id="panel-home" role="tabpanel" aria-labelledby="tab-home">
+          <ThemesSection
+            options={applied.theme.options}
+            selected={draft.theme}
+            disabled={saving}
+            onChange={(index) => updateDraft({ theme: index })}
+          />
 
-      <div class="controls-grid">
-        <RefreshSection
-          options={applied.refresh.options}
-          selected={draft.refresh}
-          disabled={saving}
-          onChange={(seconds) => updateDraft({ refresh: seconds })}
+          <div class="home-row">
+            <RefreshSection
+              options={applied.refresh.options}
+              selected={draft.refresh}
+              disabled={saving}
+              onChange={(seconds) => updateDraft({ refresh: seconds })}
+            />
+            <DisplaySection
+              options={applied.display.options}
+              selected={draft.display}
+              disabled={saving}
+              onChange={(mode: DisplayModeValue) => updateDraft({ display: mode })}
+            />
+          </div>
+
+          <div class="actionbar">
+            <span class={{ 'save-state': true, dirty }}>
+              <span class="dot" aria-hidden="true"></span>
+              {dirty ? $t('actions.dirty', { count: dirtyCount }) : $t('actions.clean')}
+            </span>
+            <div class="btn-row">
+              <button
+                id="discard-changes"
+                type="button"
+                class="btn ghost"
+                onclick={resetDraft}
+                disabled={!dirty || saving}
+              >
+                {$t('actions.reset')}
+              </button>
+              <button
+                id="save-changes"
+                type="button"
+                class="btn primary"
+                onclick={() => void save()}
+                disabled={!dirty || saving}
+                aria-busy={saving}
+              >
+                {#if saving}
+                  <span class="spinner small" aria-hidden="true"></span>
+                {/if}
+                {saving ? $t('actions.saving') : $t('actions.save')}
+              </button>
+            </div>
+          </div>
+        </div>
+      {:else if activeTab === 'logs'}
+        <LogsPanel
+          appState={applied}
+          {logLines}
+          {logLoading}
+          {logError}
+          {logUpdatedAt}
+          {openingLogs}
+          autoRefreshSeconds={LOG_REFRESH_INTERVAL_MS / 1000}
+          onRefreshLog={() => void refreshLog(false)}
+          onOpenLogs={() => void openLogs()}
         />
-        <DisplaySection
-          options={applied.display.options}
-          selected={draft.display}
-          disabled={saving}
-          onChange={(mode: DisplayModeValue) => updateDraft({ display: mode })}
+      {:else}
+        <AboutPanel
+          onRequestQuit={requestQuit}
+          onOpenUrl={(url) => void openExternal(url)}
         />
-      </div>
-
-      <DiagnosticsSection
-        state={applied}
-        {logLines}
-        {logLoading}
-        {logError}
-        {openingLogs}
-        autoRefreshSeconds={LOG_REFRESH_INTERVAL_MS / 1000}
-        onRefreshLog={() => void refreshLog(false)}
-        onOpenLogs={() => void openLogs()}
-      />
+      {/if}
     </main>
-
-    <div class="action-bar">
-      <span class={{ 'dirty-status': true, dirty }}>
-        <span class="dirty-dot" aria-hidden="true"></span>
-        {dirty ? $t('actions.dirty') : $t('actions.clean')}
-      </span>
-      <div class="action-buttons">
-        <button
-          id="discard-changes"
-          type="button"
-          class="btn secondary"
-          onclick={resetDraft}
-          disabled={!dirty || saving}
-        >
-          {$t('actions.reset')}
-        </button>
-        <button
-          id="save-changes"
-          type="button"
-          class="btn primary"
-          onclick={() => void save()}
-          disabled={!dirty || saving}
-          aria-busy={saving}
-        >
-          {#if saving}
-            <span class="spinner small" aria-hidden="true"></span>
-          {/if}
-          {saving ? $t('actions.saving') : $t('actions.save')}
-        </button>
-      </div>
-    </div>
-
-    <footer class="app-footer">
-      <span class="muted small">{$t('footer.version', { version: applied.version })}</span>
-      <button id="open-quit-dialog" type="button" class="btn ghost danger-text" onclick={requestQuit}>
-        {$t('footer.quit')}
-      </button>
-    </footer>
   {:else if loading}
     <div class="center-state" role="status">
       <span class="spinner large" aria-hidden="true"></span>

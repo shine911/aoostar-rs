@@ -2,9 +2,10 @@
 
 `aster-launcher` is a Tauri v2 app (`tauri 2.13.x`, `tray-icon`, `image-png`,
 `linux-ksni`) that owns the supervisor from `aster-launcher-core` and exposes
-the control-panel window, tray icon and IPC surface. The P3 frontend is a
-Svelte 5 + TypeScript + Vite app in `ui/`; the P2 static verification page was
-replaced.
+the control-panel window, tray icon and IPC surface. The frontend is a
+Svelte 5 + TypeScript + Vite app in `ui/` (P5: fixed 920x660 window with
+accessible Home / Logs / About tabs; the P2 static verification page was
+replaced).
 
 ## Rust architecture / state ownership
 
@@ -15,11 +16,16 @@ replaced.
 - `src/state.rs` — `LauncherState` managed state (paths/layout, shared specs,
   child handles, watcher join handles, display control, `quit`/`shutting_down`,
   current theme/refresh atomics, tray availability) and the serde `StateDto`
-  plus validation/tail-log pure helpers.
+  plus validation/tail-log pure helpers. `APP_VERSION` (`"0.7.1"`) is the
+  single static app-version constant emitted as `StateDto.version`; bump it
+  for releases (it is deliberately separate from the `0.1.0` crate version).
 - `src/commands.rs` — Tauri commands (`get_state`, `set_theme`,
   `set_refresh_time`, `set_display_mode`, `tail_log`, `open_logs_dir`,
-  `quit_app`). Mutations validate, call `aster-launcher-core::actions`, and log
-  failures; on success they emit `state-changed` too.
+  `open_url`, `quit_app`). Mutations validate, call
+  `aster-launcher-core::actions`, and log failures; on success they emit
+  `state-changed` too. `open_url` only accepts absolute `https://` URLs with a
+  valid host and opens them in the default browser (`xdg-open` / `open` /
+  `ShellExecuteW`).
 - `src/shutdown.rs` — one idempotent `start_shutdown`: `shutting_down.swap`
   guard, `quit = true`, `display.force_off()`, 2 s `QUIT_KILL_GRACE_SECS` grace,
   `kill_all`, join watcher threads, `app.exit(0)`. Runs on a background thread
@@ -54,27 +60,46 @@ ui/
   src/main.ts                        mounts App, initializes locale/title
   src/App.svelte                     applied/draft state, save/reset/error logic, log timer
   src/app.css                        design tokens (dark + light prefers-color-scheme), layout
-  src/lib/api.ts                     typed invoke/listen wrappers
-  src/lib/types.ts                   StateDto / Draft / command result types
+  src/lib/api.ts                     typed invoke/listen wrappers (incl. openUrl)
+  src/lib/types.ts                   StateDto / Draft / TabId / command result types
   src/lib/labels.ts                  localized theme/display label helpers + backend fallback
+  src/lib/version.ts                 formatAppVersion() — `v<version>` or `dev-channel` fallback
   src/lib/i18n/                      en.json, vi.json, index.ts (locale store + $t helper)
-  src/lib/components/                Header, ThemesSection, RefreshSection, DisplaySection,
-                                     DiagnosticsSection, Toast, ConfirmDialog
+  src/lib/components/                Header, TabBar, ThemesSection, RefreshSection,
+                                     DisplaySection, LogsPanel, AboutPanel, Toast, ConfirmDialog
   src/assets/themes/theme_{0..3}.jpg 480x270 bundled theme thumbnails
-  preview.png / preview-dark.png     rendered UI screenshots (light/dark) captured on WSLg X11 (900x640)
+  src/assets/avatars/                bundled author avatars (zehnm.png, shine911.jpg, modhack.jpg)
+  preview.png / preview-dark.png     dark Home screenshot (920x660, captured on WSLg X11)
+  preview-light.png                  light Home screenshot
+  preview-logs.png / preview-about.png  dark Logs / About screenshots
 ```
 
-- **Window**: default 900x640, min 720x560, resizable (`tauri.conf.json`).
-  `src/app.css` defines CSS variables for dark and light themes via
-  `prefers-color-scheme` + `color-scheme`, system font stack, subtle
-  transitions, and a `prefers-reduced-motion` override. No remote fonts or
-  CDNs; all assets are bundled by Vite.
+- **Window / layout**: fixed 920x660, `resizable: false`, `maximizable: false`
+  (`tauri.conf.json`; no min-size override). The webview viewport is filled
+  exactly: `html`/`body`/`#app`/`.app-shell` hide page overflow, panels are
+  flex columns with `min-height: 0`, and only the monospace `.log-view` in the
+  Logs tab scrolls internally (`overflow-y: auto`, following the newest entries
+  unless the user scrolls up). `src/app.css` defines the palette CSS variables
+  for dark and light themes via `prefers-color-scheme` + `color-scheme`, the
+  system font stack, subtle transitions, and a `prefers-reduced-motion`
+  override. No remote fonts or CDNs; all assets are bundled by Vite.
+- **Header / tabs / version**: the persistent header shows icon, "AOOSTAR LCD",
+  summary, then the child-status badge followed by the version badge (no footer
+  version). `App.svelte` drives the accessible Home / Logs / About tabs
+  (`role="tablist"`, `role="tab"` with `aria-selected`/`aria-controls`,
+  `role="tabpanel"`, ArrowLeft/ArrowRight/Home/End keyboard navigation) and
+  renders only the active panel. Home owns the action bar; Logs and About do
+  not show it. `formatAppVersion()` in `lib/version.ts` renders
+  `StateDto.version` (from the Rust `APP_VERSION` constant) as `v0.7.1` and
+  falls back to `dev-channel` (no `v`) when the version is empty/missing. The
+  About tab shows no version.
 - **Draft / dirty behaviour**: `applied` comes from `get_state` and
   `state-changed`. `draft` tracks theme/refresh/display radio selections and
   only diverges on user edits. A clean draft follows incoming applied state; a
   dirty draft is preserved when `state-changed` arrives, while the applied
   baseline updates underneath (so Save only sends the remaining differences
-  and Reset snaps to the latest applied state). **Save** issues only changed
+  and Reset snaps to the latest applied state). The Home action bar shows
+  `No unsaved changes` or `Unsaved changes (N)`. **Save** issues only changed
   `set_theme` / `set_refresh_time` / `set_display_mode` calls; success updates
   applied+draft and shows a success toast; failure shows an error toast and
   calls `get_state` to reset the UI to backend reality (also handling a partial
@@ -82,14 +107,24 @@ ui/
   clean/saving. Closing/hiding the window does not block or destroy the
   webview, so an unsaved draft remains when the window is reopened from the
   tray; `state-changed` continues to update the applied baseline.
-- **Diagnostics**: child health list, config path, `open_logs_dir` button, and
-  a raw log viewer (`tail_log(200)`) with manual refresh and auto-refresh every
-  4 s while `document.visibilityState` is visible (paused when hidden). Command
-  errors are caught and surfaced as toasts or inline messages, never unhandled
-  rejections.
-- **Quit**: the footer Quit button opens a localized confirmation dialog and
-  then invokes `quit_app` (tray Quit remains the primary path); both use the
-  same idempotent backend shutdown.
+- **Logs**: child tiles are rendered from `state.children` (name + localized
+  Running/Unhealthy; the backend only exposes `name` and `healthy`, so no PIDs
+  are shown), plus the `open_logs_dir` button and the **Launcher log** card
+  (`tail_log(200)`) with a manual Refresh button, auto-refresh every 4 s while
+  `document.visibilityState` is visible (paused when hidden), a monospace
+  internally scrolling viewer, and a footer with `launcher.log` + last refresh
+  time. Command errors are caught and surfaced as toasts or inline messages,
+  never unhandled rejections.
+- **About**: static data in `AboutPanel.svelte` (authors in order zehnm,
+  shine911, Modhack with bundled avatars from GitHub; dual license MIT OR
+  Apache-2.0; source `github.com/shine911/aoostar-rs`; tech chips; thanks and
+  third-party notices). External links use `open_url` (validated `https://`
+  only) so they open in the default browser instead of navigating the webview.
+  The About tab has no hero card, no Author/Upstream badges, and no version.
+- **Quit**: the **Quit application** button on the About tab opens the existing
+  localized confirmation dialog (Cancel / Quit, Escape cancels) and then
+  invokes `quit_app` (tray Quit remains the primary path); both use the same
+  idempotent backend shutdown.
 - **Theme thumbnails**: `theme_0.jpg`..`theme_3.jpg` are 480x270 JPEGs
   (15-20 KB each) generated from the repo LCD assets
   `cfg/default_{1..4}_index.jpg` with a blurred background fill, e.g.:
@@ -105,11 +140,12 @@ ui/
 ### i18n
 
 - `src/lib/i18n/en.json` and `vi.json` are nested JSON with **identical key
-  sets** (60 keys): `header.*`, `themes.0`..`themes.3`, `refresh.*`,
-  `display.modes.{on,off,follow}.{name,description}`, `actions.*`,
-  `diagnostics.*`, `footer.*`, `toast.*`, `errors.*`. All visible UI copy goes
-  through `$t(key, params?)` except raw log lines, child process names and
-  paths/brand version.
+  sets** (78 keys): `header.*`, `tabs.*`, `themes.0`..`themes.3`, `refresh.*`
+  (incl. `refresh.note`), `display.modes.{on,off,follow}.{name,description}`,
+  `actions.*`, `logs.*`, `about.*` (incl. `about.roles.{zehnm,shine911,modhack}`),
+  `quit.*`, `toast.*` (incl. `toast.openLinkFailed`), `errors.*`. All visible UI
+  copy goes through `$t(key, params?)`; only proper names, URLs/handles,
+  license/tech names, raw log lines and paths stay literal.
 - Locale selection: `localStorage["aster-launcher.locale"]` (`en`/`vi`) if
   present, otherwise `navigator.language` starting with `vi` selects `vi`,
   else `en`. There is no language-switcher UI in the MVP; calling
@@ -118,9 +154,9 @@ ui/
   missing keys fall back to English then the key itself; theme labels fall back
   to the backend-provided label.
 - `npm run verify:i18n` (also run first by `npm run check`) verifies en/vi key
-  parity, non-empty strings, dynamic theme/display keys, and literal `$t` /
-  `translate` usages in `src/`. It currently reports **60 keys** in both files
-  with identical key sets.
+  parity, non-empty strings, dynamic theme/display/about-role keys, and literal
+  `$t` / `translate` usages in `src/`. It currently reports **78 keys** in both
+  files with identical key sets.
 
 ### Build / check / dev
 
@@ -162,7 +198,7 @@ serve the bundled `ui/dist`. `ui/dist/` and `ui/node_modules/` are gitignored
 
 ```json
 {
-  "version": "0.1.0",
+  "version": "0.7.1",
   "platform": "linux",
   "theme": {
     "current": 0,
@@ -201,6 +237,7 @@ Commands (typed wrappers in `ui/src/lib/api.ts`):
 | `set_display_mode` | `{ mode: "on" \| "off" \| "follow" }` | `StateDto` or error string |
 | `tail_log` | `{ lines: u32 }` | `string[]` (max 200 lines, last 512 KiB scanned) |
 | `open_logs_dir` | — | `null` or error string |
+| `open_url` | `{ url: string }` | `null` or error string (only `https://` URLs are accepted) |
 | `quit_app` | — | `null` (starts shared shutdown) |
 
 Event: `state-changed` with the same `StateDto` payload, emitted every ~2s by
@@ -208,7 +245,8 @@ the background thread (which also refreshes `display.state` heartbeat) and
 after successful `set_*` commands. On Linux `set_display_mode("follow")` is
 accepted but normalized to `"on"` by core (matching prior tray behavior).
 Capability `capabilities/default.json` grants `core:default` to the `main`
-window (enough for invoke + `event.listen`), verified in P2/P3.
+window (enough for invoke + `event.listen`), verified in P2/P3; app-local
+commands such as `open_url` need no additional capability.
 
 ## Packaging notes (P4)
 
@@ -260,8 +298,13 @@ window (enough for invoke + `event.listen`), verified in P2/P3.
 
 ## Manual QA checklist (real desktop, not run in WSL2/WSLg CI)
 
-The P3 behavior was verified on WSL2/WSLg X11 with a mock StatusNotifierWatcher
-and a temporary debug eval harness (no KDE Plasma, no Windows). Before
+The P3/P5 behavior was verified on WSL2/WSLg X11 with a mock
+StatusNotifierWatcher and a temporary debug eval harness (no KDE Plasma, no
+Windows): fixed 920x660 viewport with no page scroll on all three tabs in
+English/Vietnamese and dark/light, tab keyboard navigation, Home
+draft/save/discard/error/external state-changed handling, Logs child tiles and
+refresh/auto-follow/internal scroll, About avatars/links/quit dialog,
+`v0.7.1` and `dev-channel` version display, and shared shutdown. Before
 releasing, verify manually:
 
 **KDE Plasma (X11 and Wayland)**
@@ -273,13 +316,23 @@ releasing, verify manually:
       left-click/tray reopen shows the same window (unsaved draft preserved).
 - [ ] Starting a second `aster-launcher` focuses the existing window and
       exits; only one supervisor/child set exists.
+- [ ] Window is fixed 920x660, non-resizable/non-maximizable; no page scroll
+      appears on Home / Logs / About in dark and light, English and Vietnamese.
+- [ ] Header shows status badge then version badge (`v0.7.1`); no footer or
+      About version; tabs support mouse and ArrowLeft/ArrowRight/Home/End
+      keyboard navigation; action bar appears only on Home.
 - [ ] Theme card selection is preview-only; **Save** persists `theme` and
       restarts `asterctl`; **Discard changes** reverts; refresh/display apply
-      only changed fields; error toast + state refresh on failure.
+      only changed fields; dirty count and error toast + state refresh on
+      failure work.
 - [ ] Display mode On/Off and Follow (logs unsupported and applies On).
-- [ ] Child health status, log tail refresh, auto-refresh while visible,
-      open-logs-folder, quit confirmation, English/Vietnamese locale (set
-      `localStorage['aster-launcher.locale']='vi'` or Vietnamese system locale).
+- [ ] Logs tab shows child health tiles (no fake PIDs), log tail refresh,
+      auto-refresh while visible, internal log scroll/auto-follow, and
+      open-logs-folder.
+- [ ] About tab shows authors in order zehnm, shine911, Modhack with avatars;
+      LICENSE-MIT/LICENSE-APACHE and Repository/Issues/Releases/person links
+      open in the default browser; no hero card or Author/Upstream badges; quit
+      confirmation works.
 - [ ] Dark and light system themes render correctly; blank window workaround
       on NVIDIA Wayland if needed.
 
@@ -291,7 +344,8 @@ releasing, verify manually:
 - [ ] Missing-WebView2 dialog appears with download URL and exit code 1 on a
       machine/VM without the runtime; normal startup works when installed.
 - [ ] Tray left-click shows/focuses, tray right-click only Quit, close hides,
-      second launch focuses existing window, UI Save/Reset/errors/log tail/quit
-      all work elevated.
+      second launch focuses existing window, UI tabs/Save/Reset/errors/log
+      tail/About links (default browser)/quit all work elevated; check
+      `ShellExecuteW` link opening on a real Windows elevated session.
 - [ ] Sleep/resume blanks then re-enumerates the UART; HwBridge sensors show
       healthy status; Quit blanks LCD and leaves no orphaned children.

@@ -18,6 +18,8 @@ export const tailLog = (lines: number): Promise<string[]> =>
 
 export const openLogsDir = (): Promise<void> => invoke<void>('open_logs_dir');
 
+export const openUrl = (url: string): Promise<void> => invoke<void>('open_url', { url });
+
 export const quitApp = (): Promise<void> => invoke<void>('quit_app');
 
 export const onStateChanged = (handler: (state: StateDto) => void): Promise<UnlistenFn> =>

@@ -4,13 +4,15 @@
   },
   "header": {
     "title": "AOOSTAR LCD",
-    "version": "v{version}",
     "statusAll": "All running",
     "statusDegraded": "Degraded: {names}",
-    "summary": "Theme: {theme} · Refresh: {refresh} · Display: {display}",
-    "summaryTheme": "Theme",
-    "summaryRefresh": "Refresh",
-    "summaryDisplay": "Display"
+    "summary": "Theme: {theme} · Refresh: {refresh} · Display: {display}"
+  },
+  "tabs": {
+    "label": "Sections",
+    "home": "Home",
+    "logs": "Logs",
+    "about": "About"
   },
   "themes": {
     "0": "Default",
@@ -25,7 +27,8 @@
     "sectionTitle": "Refresh interval",
     "description": "How often sensor data and the LCD update.",
     "option": "{seconds} s",
-    "optionAria": "Refresh every {seconds} seconds"
+    "optionAria": "Refresh every {seconds} seconds",
+    "note": "Changes apply after Save; the sensor and LCD helpers restart automatically."
   },
   "display": {
     "sectionTitle": "Display",
@@ -50,36 +53,57 @@
     "saving": "Saving…",
     "reset": "Discard changes",
     "retry": "Retry",
-    "dirty": "Unsaved changes",
+    "dirty": "Unsaved changes ({count})",
     "clean": "No unsaved changes"
   },
-  "diagnostics": {
-    "sectionTitle": "Diagnostics",
-    "childrenTitle": "Child processes",
-    "noChildren": "No child processes",
-    "running": "Running",
-    "problem": "Problem",
-    "configFile": "Config file",
+  "logs": {
+    "diagnosticsTitle": "Diagnostics",
     "openLogs": "Open logs folder",
+    "running": "Running",
+    "unhealthy": "Unhealthy",
+    "noChildren": "No child processes",
     "logTitle": "Launcher log",
-    "logRefresh": "Refresh log",
+    "logRefresh": "Refresh",
+    "logAutoRefresh": "Auto-refresh every {seconds} s · last {lines} lines",
+    "logError": "Could not read log: {error}",
     "logEmpty": "No log output yet.",
-    "logAutoRefresh": "Auto-refreshes every {seconds} s while visible",
-    "logError": "Could not read log: {error}"
+    "logFooter": "{file} · {time}",
+    "showingLatest": "Showing the latest entries"
   },
-  "footer": {
-    "version": "Version {version}",
-    "quit": "Quit application",
-    "quitTitle": "Quit application?",
-    "quitMessage": "The LCD will be blanked and the child processes will stop. Are you sure?",
+  "about": {
+    "authorsTitle": "Authors & contributors",
+    "roles": {
+      "zehnm": "Original aoostar-rs author",
+      "shine911": "Maintainer of this fork",
+      "modhack": "Contributor"
+    },
+    "thanksLabel": "Thanks",
+    "thanks": "Everyone who contributed code, docs, hardware reports and translations.",
+    "licenseTitle": "License & source",
+    "licenseLabel": "License",
+    "licensePrefix": "Dual-licensed under ",
+    "licenseSuffix": " — use either at your option.",
+    "sourceLabel": "Source code",
+    "repository": "Repository",
+    "issues": "Issues",
+    "releases": "Releases",
+    "builtWithLabel": "Built with",
+    "thirdParty": "Third-party notices for fonts, .NET libraries and Rust crates ship in the repository.",
+    "quitNote": "Quitting stops the LCD and the background helper processes (tray menu also has Quit).",
+    "quit": "Quit application"
+  },
+  "quit": {
+    "title": "Quit application?",
+    "message": "The LCD will be blanked and the child processes will stop. Are you sure?",
     "cancel": "Cancel",
-    "confirmQuit": "Quit"
+    "confirm": "Quit"
   },
   "toast": {
     "dismiss": "Dismiss notification",
     "saved": "Changes saved.",
     "saveFailed": "Couldn't save changes: {error}",
     "openLogsFailed": "Couldn't open logs folder: {error}",
+    "openLinkFailed": "Couldn't open link: {error}",
     "logFailed": "Couldn't read log: {error}",
     "quitFailed": "Couldn't quit application: {error}",
     "listenFailed": "Couldn't listen for state updates: {error}"

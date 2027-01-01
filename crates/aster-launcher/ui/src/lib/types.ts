@@ -3,6 +3,8 @@
 
 export type DisplayModeValue = 'on' | 'off' | 'follow';
 
+export type TabId = 'home' | 'logs' | 'about';
+
 export interface ThemeOption {
   index: number;
   label: string;

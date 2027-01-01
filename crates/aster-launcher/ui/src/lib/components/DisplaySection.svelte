@@ -16,17 +16,15 @@
   } = $props();
 </script>
 
-<section class="card" aria-labelledby="display-title">
-  <div class="section-head compact">
-    <h2 id="display-title" class="section-title">{$t('display.sectionTitle')}</h2>
-    <p class="section-note muted">{$t('display.description')}</p>
+<section class="card display-card" aria-labelledby="display-title">
+  <div class="card-head">
+    <h2 id="display-title" class="card-title">{$t('display.sectionTitle')}</h2>
+    <p class="card-desc">{$t('display.description')}</p>
   </div>
 
-  <div class="display-options" role="radiogroup" aria-labelledby="display-title">
+  <div class="options" role="radiogroup" aria-labelledby="display-title">
     {#each options as option (option.value)}
-      <label
-        class={{ 'display-option': true, selected: selected === option.value, disabled }}
-      >
+      <label class={{ option: true, selected: selected === option.value, disabled }}>
         <input
           type="radio"
           name="display"
@@ -35,10 +33,10 @@
           {disabled}
           onchange={() => onChange(option.value)}
         />
-        <span class="radio-dot" aria-hidden="true"></span>
-        <span class="display-copy">
-          <span class="display-name">{modeLabel($t, option.value, option.label)}</span>
-          <span class="display-desc muted">{modeDescription($t, option.value)}</span>
+        <span class="radio" aria-hidden="true"></span>
+        <span class="opt-body">
+          <span class="opt-title">{modeLabel($t, option.value, option.label)}</span>
+          <span class="opt-desc">{modeDescription($t, option.value)}</span>
         </span>
       </label>
     {/each}

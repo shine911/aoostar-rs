@@ -33,27 +33,35 @@ service.
 - **Right-click the tray icon** opens a menu containing only **Quit**.
 - **Closing the window** hides it to the tray; the supervisor and child
   processes keep running. On Windows the app stays elevated the whole time.
-- The control window shows:
-  - child process health (green running / red problem) and the config path;
-  - **Themes** — four preview cards (Default, Cyberpunk, Interstellar,
-    Cartoon). Selecting a card is a preview only until you click **Save**;
-  - **Refresh interval** — 2/5/10/30 seconds;
-  - **Display** — On / Off / Follow screen state (Follow mirrors the main
-    screen's power state on Windows; on Linux it is accepted but treated as On);
-  - **Save** / **Discard changes** — Save applies only the changed settings
-    (persisting them to `launcher.toml` and restarting the affected child),
-    with success/error feedback; errors refresh the UI from real backend state;
-  - **Launcher log** tail (last 200 lines, auto-refreshed while the window is
-    visible), **Open logs folder**, and a confirmed **Quit application**
-    button;
+- The control window is a fixed 920×660 non-resizable window with three tabs
+  (header and tab bar stay visible; only the Logs viewer scrolls internally):
+  - **Home** — **Themes** (four preview cards: Default, Cyberpunk, Interstellar,
+    Cartoon; selecting a card is a preview only until you click **Save**),
+    **Refresh interval** (2/5/10/30 seconds), **Display** (On / Off / Follow
+    screen state; Follow mirrors the main screen's power state on Windows; on
+    Linux it is accepted but treated as On), and the bottom **Discard changes**
+    / **Save changes** bar. Save applies only the changed settings (persisting
+    them to `launcher.toml` and restarting the affected child), with
+    success/error feedback; errors refresh the UI from real backend state.
+  - **Logs** — child process health tiles (name + Running/Unhealthy, whatever
+    children the backend reports) with **Open logs folder**, and the
+    **Launcher log** tail (last 200 lines, auto-refreshed while the window is
+    visible, scrolling internally and following the newest lines).
+  - **About** — authors and contributors (zehnm, shine911, Modhack) with
+    bundled GitHub avatars, dual license **MIT OR Apache-2.0**, source code
+    links that open in the default browser, and a confirmed **Quit
+    application** button.
+  - The header shows the child-status pill followed by the app version badge
+    (`v0.7.1`, or `dev-channel` when no version is reported).
   - Dark/light theme following the system preference, localized in English
     and Vietnamese (chosen from the system locale; see
     [crates/aster-launcher/README.md](crates/aster-launcher/README.md)).
 
-Tray **Quit** and the window's Quit button run the same shutdown: blank the
-LCD, wait briefly for `asterctl` to apply it, stop the child processes, join
-their watchers and exit. If the tray icon cannot be created, the window is
-shown as a fallback instead of leaving an invisible process.
+Tray **Quit** and the About tab's **Quit application** button run the same
+shutdown: blank the LCD, wait briefly for `asterctl` to apply it, stop the
+child processes, join their watchers and exit. If the tray icon cannot be
+created, the window is shown as a fallback instead of leaving an invisible
+process.
 
 ## Windows
 

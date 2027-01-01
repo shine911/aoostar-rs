@@ -14,11 +14,11 @@
   } = $props();
 </script>
 
-<section class="card" aria-labelledby="refresh-title">
-  <div class="section-head compact">
-    <h2 id="refresh-title" class="section-title">{$t('refresh.sectionTitle')}</h2>
-    <p class="section-note muted">{$t('refresh.description')}</p>
+<section class="card refresh-card" aria-labelledby="refresh-title">
+  <div class="card-head">
+    <h2 id="refresh-title" class="card-title">{$t('refresh.sectionTitle')}</h2>
   </div>
+  <p class="card-desc">{$t('refresh.description')}</p>
 
   <div class="segmented" role="radiogroup" aria-labelledby="refresh-title">
     {#each options as seconds (seconds)}
@@ -36,4 +36,6 @@
       </label>
     {/each}
   </div>
+
+  <p class="mini-note">{$t('refresh.note')}</p>
 </section>

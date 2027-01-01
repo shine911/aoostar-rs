@@ -138,6 +138,13 @@ pub fn open_logs_dir(state: State<'_, LauncherState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn open_url(state: State<'_, LauncherState>, url: String) -> Result<(), String> {
+    open_external_url(&url).inspect_err(|err| {
+        log_ipc(state.inner(), &format!("open_url failed: {err}"));
+    })
+}
+
+#[tauri::command]
 pub fn quit_app(app: AppHandle, state: State<'_, LauncherState>) {
     log_ipc(state.inner(), "quit_app requested");
     crate::shutdown::start_shutdown(&app);
@@ -178,6 +185,119 @@ pub fn open_directory(path: &std::path::Path) -> Result<(), String> {
         .map_err(|err| format!("failed to launch {program} for {}: {err}", path.display()))
 }
 
+/// Validates an external URL passed to `open_url`.
+///
+/// Only absolute `https://` URLs with a plausible dotted host are accepted;
+/// this keeps the webview from asking the OS opener to launch `file:`,
+/// `javascript:` or other handler URLs. Returns the trimmed URL.
+pub fn validate_external_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("URL must not be empty".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("URL must not contain whitespace or control characters".to_string());
+    }
+    let is_https = trimmed
+        .get(..8)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"));
+    if !is_https {
+        return Err(format!(
+            "unsupported URL {url:?}: only https:// links can be opened"
+        ));
+    }
+    let rest = &trimmed[8..];
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = &rest[..host_end];
+    let (hostname, port) = match host.split_once(':') {
+        Some((hostname, port)) => (hostname, Some(port)),
+        None => (host, None),
+    };
+    let valid_port =
+        port.is_none_or(|port| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()));
+    if hostname.is_empty()
+        || !hostname.contains('.')
+        || hostname.starts_with('.')
+        || hostname.ends_with('.')
+        || hostname.contains("..")
+        || !hostname
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        || !valid_port
+    {
+        return Err(format!("URL {url:?} has no valid host"));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Program used to open an external URL in the default browser on platforms
+/// with a command-line opener (Windows uses `ShellExecuteW` instead).
+#[cfg(not(target_os = "windows"))]
+fn url_opener_program() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "open"
+    }
+    #[cfg(target_os = "linux")]
+    {
+        "xdg-open"
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        ""
+    }
+}
+
+/// Opens a validated external URL in the user's default browser.
+pub fn open_external_url(url: &str) -> Result<(), String> {
+    let url = validate_external_url(url)?;
+    #[cfg(target_os = "windows")]
+    {
+        shell_execute_open(&url)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let program = url_opener_program();
+        if program.is_empty() {
+            return Err("opening URLs is not supported on this platform".to_string());
+        }
+        std::process::Command::new(program)
+            .arg(&url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| format!("failed to launch {program} for {url}: {err}"))
+    }
+}
+
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+fn shell_execute_open(url: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let target: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `target` is a valid NUL-terminated UTF-16 URL that outlives the
+    // call; null verb/parameters/directory/hwnd are accepted by ShellExecuteW.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result as isize) > 32 {
+        Ok(())
+    } else {
+        Err(format!(
+            "ShellExecuteW failed to open {url} (code {})",
+            result as isize
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,6 +311,54 @@ mod tests {
             assert_eq!(program, "explorer");
         } else if cfg!(target_os = "macos") {
             assert_eq!(program, "open");
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn url_opener_program_is_known() {
+        let program = url_opener_program();
+        if cfg!(target_os = "linux") {
+            assert_eq!(program, "xdg-open");
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(program, "open");
+        }
+    }
+
+    #[test]
+    fn validate_external_url_accepts_https_and_rejects_other_schemes() {
+        assert_eq!(
+            validate_external_url("https://github.com/shine911/aoostar-rs").unwrap(),
+            "https://github.com/shine911/aoostar-rs"
+        );
+        assert_eq!(
+            validate_external_url(" https://github.com/zehnm?tab=repos#top ").unwrap(),
+            "https://github.com/zehnm?tab=repos#top"
+        );
+        assert_eq!(
+            validate_external_url("HTTPS://GitHub.com/shine911").unwrap(),
+            "HTTPS://GitHub.com/shine911"
+        );
+        for bad in [
+            "",
+            "   ",
+            "http://github.com/shine911/aoostar-rs",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "https://",
+            "https:///path",
+            "https://localhost:1420",
+            "https://github.com/with space",
+            "https://github.com/\nnewline",
+            "https://github..com/x",
+            "https://-",
+            "https://github.com:bad/port",
+            "mailto:someone@example.com",
+        ] {
+            assert!(
+                validate_external_url(bad).is_err(),
+                "expected {bad:?} to be rejected"
+            );
         }
     }
 }

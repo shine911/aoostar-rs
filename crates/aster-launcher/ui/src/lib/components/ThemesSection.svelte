@@ -32,16 +32,14 @@
 </script>
 
 <section class="card themes-card" aria-labelledby="themes-title">
-  <div class="section-head">
-    <h2 id="themes-title" class="section-title">{$t('themes.sectionTitle')}</h2>
-    <p class="section-note muted">{$t('themes.previewNote')}</p>
+  <div class="card-head">
+    <h2 id="themes-title" class="card-title">{$t('themes.sectionTitle')}</h2>
+    <p class="card-desc">{$t('themes.previewNote')}</p>
   </div>
 
   <div class="theme-grid" role="radiogroup" aria-labelledby="themes-title">
     {#each options as option (option.index)}
-      <label
-        class={{ 'theme-card': true, selected: selected === option.index, disabled }}
-      >
+      <label class={{ 'theme-card': true, selected: selected === option.index, disabled }}>
         <input
           type="radio"
           name="theme"

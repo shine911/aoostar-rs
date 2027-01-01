@@ -10,7 +10,7 @@
 //!
 //! ```json
 //! {
-//!   "version": "0.1.0",
+//!   "version": "0.7.1",
 //!   "platform": "linux",
 //!   "theme": {
 //!     "current": 0,
@@ -46,6 +46,15 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter};
+
+/// Static application version reported in [`StateDto::version`] and shown in
+/// the launcher header (`v0.7.1`).
+///
+/// This is intentionally separate from the crate version (`0.1.0`) and is
+/// bumped manually for releases; it currently matches the latest `v0.7.1`
+/// release tag. The frontend displays `v<version>` and falls back to
+/// `dev-channel` when this string is empty.
+pub const APP_VERSION: &str = "0.7.1";
 
 /// Event emitted every ~2s with a [`StateDto`] payload (also emitted right
 /// after successful `set_*` commands).
@@ -278,7 +287,7 @@ pub fn display_mode_key(mode: DisplayMode) -> &'static str {
 pub fn build_state_dto(state: &LauncherState) -> StateDto {
     let current_display = DisplayMode::from_index(state.display.mode.load(Ordering::SeqCst));
     StateDto {
-        version: env!("CARGO_PKG_VERSION").to_string(),
+        version: APP_VERSION.to_string(),
         platform: std::env::consts::OS.to_string(),
         theme: ThemeState {
             current: state.current_theme.load(Ordering::SeqCst),
@@ -417,7 +426,7 @@ mod tests {
 
     fn sample_dto() -> StateDto {
         StateDto {
-            version: "0.1.0".to_string(),
+            version: APP_VERSION.to_string(),
             platform: "linux".to_string(),
             theme: ThemeState {
                 current: 1,
@@ -453,7 +462,8 @@ mod tests {
     #[test]
     fn state_dto_serializes_with_snake_case_fields() {
         let value = serde_json::to_value(sample_dto()).unwrap();
-        assert_eq!(value["version"], "0.1.0");
+        assert_eq!(value["version"], APP_VERSION);
+        assert_eq!(APP_VERSION, "0.7.1");
         assert_eq!(value["theme"]["current"], 1);
         assert_eq!(value["theme"]["options"][0]["label"], "Cyberpunk");
         assert_eq!(
@@ -594,7 +604,8 @@ mod tests {
         };
 
         let dto = build_state_dto(&state);
-        assert_eq!(dto.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(dto.version, APP_VERSION);
+        assert_eq!(dto.version, "0.7.1");
         assert_eq!(dto.platform, std::env::consts::OS);
         assert_eq!(dto.theme.current, 2);
         assert_eq!(dto.theme.options.len(), THEME_OPTIONS.len());
