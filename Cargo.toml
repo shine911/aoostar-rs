@@ -1,7 +1,9 @@
 [workspace]
 members = ["crates/*"]
 # vendor/tray-item is a path dependency via [patch], not a workspace member.
-exclude = ["vendor/tray-item"]
+# crates/tauri-spike is a standalone P0 spike: kept out of the workspace so it
+# does not add webkit2gtk/gtk dev dependencies to normal builds or CI.
+exclude = ["vendor/tray-item", "crates/tauri-spike"]
 resolver = "3"
 
 # Vendored tray-item with Windows submenu support added (the crates.io
