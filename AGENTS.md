@@ -5,7 +5,7 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 
 ## Project
 
-- Stack: Rust (edition 2024, `rust-version = "1.88"`, workspace `members = ["crates/*"]`); Windows uses
+- Stack: Rust (edition 2024, `rust-version = "1.92"`, workspace `members = ["crates/*"]`); Windows uses
   `aster-launcher.exe` (tray icon) to run all children hidden + elevated; C# `.NET Framework` for `HwBridge.exe`.
 - Entry points: `crates/asterctl` (LCD control, sensor panels), `crates/aster-sysinfo` (sensor provider → text
   files in `cfg/sensors/`), `crates/aster-launcher` (Windows-only supervisor), `crates/asterctl-lcd` (serial
@@ -16,7 +16,8 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 
 ## Commands
 
-- Workspace: `cargo build --release`; tests: `cargo test -p aster-launcher`, `cargo test -p aster-sysinfo`.
+- Workspace: `cargo build --release`; tests: `cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo`
+  (or `cargo test` across the workspace).
 - **From WSL (this dev environment):** host has NO C compiler (`cc` missing), no root, and cargo is not on
   PATH. Use `./build-from-wsl.sh [test|build|windows-check|windows-build]` — `test`/`build`/`windows-check`
   run in a Debian docker container (gcc + rustup `1.97`, `CARGO_TARGET_DIR=/tmp/target` so repo `target/`
@@ -25,8 +26,8 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
   `aster-launcher.exe` not running. For direct cargo use: `export PATH="$HOME/.cargo/bin:$PATH"`.
 - Formatting: `cargo fmt --all -- --check` (repo is currently fmt-clean).
 - Windows (deployables): build on Windows (`cargo build --release`), then `windows/package-dist.ps1`.
-  `cargo test -p aster-launcher` on Windows needs an elevated shell or `__COMPAT_LAYER=RunAsInvoker`
-  (the crate links a `requireAdministrator` manifest).
+  `cargo test -p aster-launcher-core` runs unprivileged; `cargo test -p aster-launcher` on Windows
+  still links a `requireAdministrator` manifest and needs an elevated shell or `__COMPAT_LAYER=RunAsInvoker`.
 - hwbridge (C#, Windows `powershell.exe`, also works from WSL): `.\hwbridge\build.ps1` — downloads the pinned
   NuGet deps (LibreHardwareMonitorLib 0.9.6 + net472 closure, SHA256-checked) into `hwbridge/lib/` (gitignored),
   then compiles with `csc.exe`. `HwBridge.exe.config` probes `lib\`. Bumping LHM = edit the table in `build.ps1`.
@@ -36,9 +37,13 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 
 ## Architecture
 
-- `crates/aster-launcher` — Windows supervisor: tray with status + live refresh-interval menu (`tray.rs`),
-  power sleep/resume (`power.rs`), child restart-with-backoff watchers reading shared specs (`process.rs`),
-  UART re-enumeration on wake (`device.rs`), `launcher.toml` loading (`config.rs`), never-panic logging (`logging.rs`).
+- `crates/aster-launcher-core` — reusable launcher library (used by `aster-launcher` and the Tauri app):
+  config/TOML writes (`config.rs`), platform paths (`paths.rs`), display state/follow watcher (`display.rs`),
+  child supervision/restart backoff (`process.rs`), kill-on-close job/PDEATHSIG (`job.rs`), Windows power
+  sleep/resume + UART re-enumeration (`power.rs`, `device.rs`), logging (`logging.rs`), and shared
+  refresh/theme/display actions (`actions.rs`).
+- `crates/aster-launcher` — OS tray binary: Windows/KDE tray menu (`tray.rs`), single-instance lock and
+  startup/shutdown wiring (`main.rs`); delegates supervision to `aster-launcher-core`.
 - `crates/aster-hwstats` — shared-memory sensor protocol (named region `AOOSTAR_HW_STATS`, two fixed
   producer slots, per-slot header `magic/version/sequence/timestamp_ms` + `label: value` payload). Windows
   backend is a pagefile-backed named file mapping (`CreateFileMappingW`/`MapViewOfFile`, matching C#

@@ -9,7 +9,7 @@
 //! can leave the device in a "restart required" pending state that makes
 //! Windows ask for a reboot after repeated sleep/wake cycles.
 
-// `main.rs` denies `unsafe_code` crate-wide; this module is the narrow,
+// The crate root denies `unsafe_code`; this module is the narrow,
 // deliberate exception — it is pure CfgMgr32 FFI glue. Scoped here so the
 // crate-wide deny still guards every other module.
 #![allow(unsafe_code)]

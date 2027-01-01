@@ -26,8 +26,9 @@ use native Windows APIs.
 
 Note for `aster-launcher`: its `requireAdministrator` manifest is linked into every binary built from that crate,
 including the unit-test harness, so `cargo test -p aster-launcher` fails with "requires elevation" (os error 740)
-in a normal shell. Run it from an elevated shell, or prefix it with `__COMPAT_LAYER=RunAsInvoker` (PowerShell:
-`$env:__COMPAT_LAYER = "RunAsInvoker"`) to let the harness start without elevation.
+in a normal shell. The launcher's unit tests now live in `aster-launcher-core` (`cargo test -p aster-launcher-core`
+needs no elevation); if you still run `-p aster-launcher`, use an elevated shell or prefix it with
+`__COMPAT_LAYER=RunAsInvoker` (PowerShell: `$env:__COMPAT_LAYER = "RunAsInvoker"`).
 
 ### hwbridge
 

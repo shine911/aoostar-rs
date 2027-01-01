@@ -29,7 +29,7 @@
 //! "off" for the whole sleep so asterctl sends CloseTFT before it is
 //! killed and a mid-sleep heartbeat cannot flip the file back to "on").
 
-// `main.rs` denies `unsafe_code` crate-wide; this module is the narrow,
+// The crate root denies `unsafe_code`; this module is the narrow,
 // deliberate exception — pure Win32 FFI glue, scoped the same way as
 // `power.rs`.
 #![allow(unsafe_code)]
@@ -291,7 +291,7 @@ unsafe extern "system" fn on_display_power_event(
 ///   switching to "Follow" can apply it immediately instead of waiting for
 ///   the next display transition.
 #[cfg(windows)]
-pub(crate) struct DisplayControl {
+pub struct DisplayControl {
     pub mode: Arc<AtomicU16>,
     follow_active: Arc<AtomicBool>,
     last_seen: Arc<AtomicU8>,
@@ -315,11 +315,7 @@ impl DisplayControl {
     /// registered once and runs for the process lifetime (like
     /// `power.rs`); it does nothing unless "Follow" is selected, so
     /// starting it always is harmless.
-    pub(crate) fn new(
-        initial_mode: DisplayMode,
-        state_file: PathBuf,
-        log_path: PathBuf,
-    ) -> Arc<Self> {
+    pub fn new(initial_mode: DisplayMode, state_file: PathBuf, log_path: PathBuf) -> Arc<Self> {
         let this = Arc::new(Self {
             mode: Arc::new(AtomicU16::new(initial_mode.index())),
             // Default to "on" until the first display-power notification:
@@ -336,27 +332,14 @@ impl DisplayControl {
         this
     }
 
-    /// Tray "Display" sub-menu handler: persists `mode` to `config_path`
-    /// and applies it immediately. Never panics — a persist failure is
-    /// logged (the menu simply does not stick across restarts).
-    pub(crate) fn apply(&self, mode: DisplayMode, config_path: &Path) {
-        if let Err(err) =
-            crate::config::set_display_mode_with_log(config_path, &self.log_path, mode)
-        {
-            crate::logging::append_line(
-                &self.log_path,
-                &format!(
-                    "failed to write display_mode={mode:?} to {}: {err}",
-                    config_path.display()
-                ),
-            );
-            return;
-        }
-        crate::logging::append_line(
-            &self.log_path,
-            &format!("tray: display mode set to {mode:?}"),
-        );
+    /// Applies `mode` without touching `launcher.toml` (the shared
+    /// [`crate::actions::apply_display_mode`] action persists and validates
+    /// the config first): updates the menu index, the follow flag, and the
+    /// state file asterctl polls. Never panics; write errors are logged and
+    /// rate-limited by `write_errors`.
+    pub(crate) fn apply_mode(&self, mode: DisplayMode) -> bool {
         self.write_for_mode(mode);
+        true
     }
 
     /// Applies `mode` without touching `launcher.toml` (used at startup and
@@ -391,7 +374,7 @@ impl DisplayControl {
     /// "off"): the stuck-marker path in `power.rs` holds `suspended` for a
     /// few seconds without a real sleep, and an asterctl respawned after it
     /// would find a stale file and exit at once.
-    pub(crate) fn heartbeat(&self) {
+    pub fn heartbeat(&self) {
         let mode = DisplayMode::from_index(self.mode.load(Ordering::SeqCst));
         let on = heartbeat_state_on(
             mode,
@@ -404,7 +387,7 @@ impl DisplayControl {
     /// Launcher shutdown: writes `cfg/display.state` as "off" regardless
     /// of the current mode, so asterctl switches the display off before
     /// the launcher kills it (see the shutdown grace in `main.rs`).
-    pub(crate) fn force_off(&self) {
+    pub fn force_off(&self) {
         self.write_state(false);
     }
 
@@ -539,7 +522,7 @@ impl DisplayControl {
 /// is intentionally not exposed by the Linux tray because KDE/Wayland does
 /// not provide one portable display-power event API.
 #[cfg(target_os = "linux")]
-pub(crate) struct DisplayControl {
+pub struct DisplayControl {
     pub mode: std::sync::Arc<std::sync::atomic::AtomicU16>,
     state_file: std::path::PathBuf,
     log_path: std::path::PathBuf,
@@ -549,7 +532,7 @@ pub(crate) struct DisplayControl {
 
 #[cfg(target_os = "linux")]
 impl DisplayControl {
-    pub(crate) fn new(
+    pub fn new(
         initial_mode: DisplayMode,
         state_file: std::path::PathBuf,
         log_path: std::path::PathBuf,
@@ -579,48 +562,24 @@ impl DisplayControl {
     }
     /// Heartbeat (tray loop, ~2s): refreshes the mtime asterctl watches and
     /// rewrites the content only when it differs (see [`sync_state_file`]).
-    pub(crate) fn heartbeat(&self) {
+    pub fn heartbeat(&self) {
         let on = self.mode.load(std::sync::atomic::Ordering::SeqCst) == DisplayMode::On.index();
         self.write_state(on);
     }
-    pub(crate) fn force_off(&self) {
+    pub fn force_off(&self) {
         self.write_state(false);
     }
-    pub(crate) fn apply(&self, mode: DisplayMode, config_path: &Path) -> bool {
-        let mode = if mode == DisplayMode::Follow {
-            crate::logging::append_line(
-                &self.log_path,
-                "tray: Follow screen state is unsupported on Linux; using On",
-            );
-            DisplayMode::On
-        } else {
-            mode
-        };
-        if let Err(e) = crate::config::set_display_mode_with_log(config_path, &self.log_path, mode)
-        {
-            crate::logging::append_line(
-                &self.log_path,
-                &format!("failed to persist display mode: {e}"),
-            );
-            return false;
-        }
-        let cfg = crate::config::LauncherConfig::load_with_log(config_path, &self.log_path);
-        if cfg.display_mode != Some(mode) {
-            crate::logging::append_line(
-                &self.log_path,
-                &format!("tray: reload did not retain display_mode={mode:?}"),
-            );
-            return false;
-        }
+    /// Applies `mode` without touching `launcher.toml` (the shared
+    /// [`crate::actions::apply_display_mode`] action persists and validates
+    /// the config first): writes `cfg/display.state` and, only if that
+    /// write succeeded, updates the menu index. Returns whether the state
+    /// file is now up to date.
+    pub(crate) fn apply_mode(&self, mode: DisplayMode) -> bool {
         if !self.write_state(mode == DisplayMode::On) {
             return false;
         }
         self.mode
             .store(mode.index(), std::sync::atomic::Ordering::SeqCst);
-        crate::logging::append_line(
-            &self.log_path,
-            &format!("tray: display mode {mode:?} persisted and applied"),
-        );
         true
     }
 }

@@ -4,15 +4,11 @@
 #![deny(unsafe_code)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-mod config;
-mod device;
-mod display;
-mod job;
-mod logging;
 #[cfg(target_os = "linux")]
-mod paths;
-mod power;
-mod process;
+use aster_launcher_core::paths;
+use aster_launcher_core::{config, display, logging, process};
+#[cfg(windows)]
+use aster_launcher_core::{job, power};
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
 

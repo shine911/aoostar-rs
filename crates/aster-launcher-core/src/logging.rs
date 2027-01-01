@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 /// [`rotate_if_larger`]). The launcher runs 24/7, so without a cap
 /// `launcher.log` (never truncated) and a child log within one long session
 /// would grow without bound.
-pub(crate) const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
 /// How often an identical, consecutive error line is re-logged while it
 /// keeps repeating (see [`LogDedup`]): often enough to show the problem is
@@ -50,7 +50,7 @@ pub(crate) fn rotated_path(path: &Path) -> PathBuf {
 /// error (missing file, rename refused because another process holds the
 /// file open, ...): rotation is housekeeping and must never stop the
 /// launcher or a child spawn. Returns `true` if the file was rotated.
-pub(crate) fn rotate_if_larger(path: &Path, max_bytes: u64) -> bool {
+pub fn rotate_if_larger(path: &Path, max_bytes: u64) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };

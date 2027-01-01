@@ -5,10 +5,12 @@
 #
 # Usage:
 #   ./build-from-wsl.sh [test|build|windows-check|windows-build|linux-packages]
-#     test             (default) rustfmt check + unit tests for aster-launcher & aster-sysinfo
+#     test             (default) rustfmt check + unit tests for aster-launcher-core,
+#                      aster-launcher & aster-sysinfo
 #     build            rustfmt check + debug build of aster-launcher & aster-sysinfo
-#     windows-check    rustfmt check + `cargo check` of aster-launcher for x86_64-pc-windows-msvc
-#                      (compiles the Windows-only tray/process code, which Linux tests skip)
+#     windows-check    rustfmt check + `cargo check` of aster-launcher (and its core dependency)
+#                      for x86_64-pc-windows-msvc (compiles the Windows-only tray/core code,
+#                      which Linux tests skip)
 #     windows-build    build the REAL deployable Windows binaries by calling the Windows
 #                      toolchain directly from WSL (cargo.exe + csc.exe + powershell.exe)
 #     linux-packages   build Linux release binaries and DEB/RPM in dist-linux/
@@ -120,7 +122,7 @@ case "$ACTION" in
     test)
         fmt_check
         echo "== tests (container) =="
-        run_in_container "cargo test -p aster-launcher && cargo test -p aster-sysinfo"
+        run_in_container "cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo"
         ;;
     build)
         fmt_check

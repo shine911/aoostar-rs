@@ -33,7 +33,7 @@
 //! appear, and the single-instance lock already prevents two live
 //! launchers.
 
-// `main.rs` denies `unsafe_code` crate-wide; this module is the narrow,
+// The crate root denies `unsafe_code`; this module is the narrow,
 // deliberate exception — Win32 job-object FFI and the Linux `pre_exec`
 // hook — scoped the same way as `power.rs` and `display.rs`.
 #![allow(unsafe_code)]
@@ -57,7 +57,7 @@ static JOB: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
 /// before any child is spawned; later calls are no-ops. Never fails: on an
 /// error it logs to `log_path` and children simply run outside a job.
 #[cfg(windows)]
-pub(crate) fn init(log_path: &std::path::Path) {
+pub fn init(log_path: &std::path::Path) {
     JOB.get_or_init(|| create_kill_on_close_job(log_path));
 }
 

@@ -13,7 +13,7 @@ resolver = "3"
 tray-item = { path = "vendor/tray-item" }
 
 [workspace.package]
-rust-version = "1.88"
+rust-version = "1.92"
 edition = "2024"
 authors = ["Markus Zehnder"]
 license = "MIT or Apache-2.0"

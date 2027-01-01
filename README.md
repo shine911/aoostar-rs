@@ -169,7 +169,7 @@ AOOSTAR_ASSET_DIR="$PWD" AOOSTAR_BIN_DIR="$PWD/target/release" \
   ./target/release/aster-launcher
 
 cargo fmt --all -- --check
-cargo test -p aster-launcher -p aster-sysinfo
+cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo
 ```
 
 From WSL, use the repository helper:

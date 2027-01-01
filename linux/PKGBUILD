@@ -24,7 +24,7 @@ build() {
 
 check() {
   cd "$startdir/.."
-  cargo test --locked -p aster-launcher -p aster-sysinfo
+  cargo test --locked -p aster-launcher-core -p aster-launcher -p aster-sysinfo
 }
 
 package() {

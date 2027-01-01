@@ -168,7 +168,7 @@ fn kill_on_purpose(
 /// failed `TerminateProcess` used to be swallowed silently — both are why
 /// the watcher threads force-kill their own children on quit/suspend too
 /// (see `spawn_and_watch`). Safe to call with children already dead.
-pub(crate) fn kill_all(handles: &[ChildHandle], log_path: &Path) {
+pub fn kill_all(handles: &[ChildHandle], log_path: &Path) {
     for handle in handles {
         if let Some(child) = lock_recover(&handle.current_child).as_mut()
             && let Err(err) = kill_on_purpose(child, &handle.killed_on_purpose)
@@ -185,7 +185,7 @@ pub(crate) fn kill_all(handles: &[ChildHandle], log_path: &Path) {
 /// tray's refresh menu to restart exactly the refresh-driven processes;
 /// their watchers respawn them with the updated specs). Safe to call with
 /// children already dead.
-pub(crate) fn kill_named(handles: &[ChildHandle], names: &[&str]) -> Result<(), String> {
+pub fn kill_named(handles: &[ChildHandle], names: &[&str]) -> Result<(), String> {
     let mut errors = Vec::new();
     for handle in handles {
         if !names.contains(&handle.name) {
@@ -217,7 +217,7 @@ const RETRY_DELAY_SECS: u64 = 2;
 /// "off" display-state once (it re-polls every ~1s, see `STATE_POLL_STEP`
 /// in asterctl) so the LCD is blanked before the processes die. main.rs
 /// uses the same value for its own pre-kill sleep.
-pub(crate) const QUIT_KILL_GRACE_SECS: u64 = 2;
+pub const QUIT_KILL_GRACE_SECS: u64 = 2;
 
 /// Number of consecutive *spawn failures* tolerated at the base delay before
 /// the delay starts widening. A child that can never start (missing exe,

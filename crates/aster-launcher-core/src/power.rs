@@ -40,7 +40,7 @@
 //! dedicated daemon thread does the actual work (kill children / wait /
 //! UART restart).
 
-// `main.rs` denies `unsafe_code` crate-wide; this module is the narrow,
+// The crate root denies `unsafe_code`; this module is the narrow,
 // deliberate exception — it is pure Win32 FFI glue. Scoped here so the
 // crate-wide deny still guards every other module.
 #![allow(unsafe_code)]
@@ -265,7 +265,7 @@ unsafe extern "system" fn on_power_event(
 /// handles, never spawn). They share [`PowerState::uart_lock`] so the
 /// `suspended` flag and USB re-enumerations are serialized between them.
 #[cfg(windows)]
-pub(crate) fn start(
+pub fn start(
     suspended: Arc<AtomicBool>,
     handles: Arc<Vec<ChildHandle>>,
     display: Arc<crate::display::DisplayControl>,

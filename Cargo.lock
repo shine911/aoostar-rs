@@ -127,16 +127,23 @@ dependencies = [
 name = "aster-launcher"
 version = "0.1.0"
 dependencies = [
- "chrono",
+ "aster-launcher-core",
  "fs2",
+ "signal-hook",
+ "tray-item",
+ "winresource",
+]
+
+[[package]]
+name = "aster-launcher-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
  "libc",
  "serde",
- "signal-hook",
  "tempfile",
  "toml",
- "tray-item",
  "windows-sys 0.60.2",
- "winresource",
 ]
 
 [[package]]
