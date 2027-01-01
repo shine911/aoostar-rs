@@ -1,10 +1,5 @@
 [workspace]
 members = ["crates/*"]
-# crates/tauri-spike is a standalone P0 spike: kept out of the workspace so it
-# does not add webkit2gtk/gtk dev dependencies to normal builds or CI.
-# vendor/tray-item is the retired legacy tray implementation (no longer a
-# dependency of any workspace crate; kept for reference until P4 cleanup).
-exclude = ["vendor/tray-item", "crates/tauri-spike"]
 resolver = "3"
 
 [workspace.package]

@@ -7,7 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- `aster-launcher` is now a Tauri v2 application (`tauri 2.13`, `linux-ksni`
+  tray backend) with a Svelte 5 + TypeScript + Vite control window (English
+  and Vietnamese, dark/light system theme). The window shows child health,
+  theme cards with preview thumbnails, refresh interval, display mode, launcher
+  log tail, open-logs button, and a confirmed Quit; theme/refresh/display
+  changes are staged and applied together with Save (persisted to
+  `launcher.toml`, affected child restarted), with Reset and error recovery.
+- Shared `aster-launcher-core` library crate containing config, child
+  supervision, display, power/device, logging, path and launcher action logic;
+  `aster-launcher` and future UI integrations use it.
+- Single-instance handling via `tauri-plugin-single-instance`: a second launch
+  shows/focuses the existing window and exits. Linux tray uses ksni over D-Bus.
+- Windows: startup check for the WebView2 Runtime with a clear message box +
+  download link when missing (runtime is not bundled).
+- Linux packages: DEB/RPM/PKGBUILD declare WebKitGTK 4.1/GTK3 runtime
+  dependencies; frontend build is part of `package.sh`/PKGBUILD, and Windows
+  release packaging builds the UI first. Tray-failure fallback shows the
+  control window instead of leaving an invisible process.
+
 ### Changed
+- Tray behavior: left-click opens/focuses the window; the tray menu contains
+  only **Quit**; closing the window hides it to the tray. The old
+  `tray-item` submenus for Refresh/Themes/Display are replaced by the control
+  window.
+- Minimum Rust version is 1.92; building the launcher now also requires
+  Node.js 20+ / npm for the frontend. Linux needs WebKitGTK 4.1 + GTK3
+  (Debian 12+/Ubuntu 22.04+, Fedora 40+) and no longer needs
+  `libayatana-appindicator`; Windows needs the WebView2 Runtime.
 - HwBridge now uses the official LibreHardwareMonitorLib **0.9.6** NuGet package (was a modified
   0.9.5 build copied from AOOSTAR-X). `hwbridge\build.ps1` downloads the 12 pinned, SHA256-checked
   dependency DLLs into `hwbridge\lib\` and compiles HwBridge; the 31 vendored AOOSTAR-X DLLs
@@ -18,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory_Temperature` now reports the average of the DIMM temperature sensors. It previously
   picked the highest memory "temperature", which is the SPD hub's fixed 85 °C critical-limit
   threshold, so the LCD always showed RAM at 85 °C.
+
+### Removed
+- `vendor/tray-item` (old tray menu) and the P0 `crates/tauri-spike` prototype;
+  their Windows/KDE submenu UI and lock files (`.launcher.lock`,
+  `launcher.lock`) are replaced by Tauri's tray/single-instance handling.
 
 ## v0.5.0 - 2026-09-06
 

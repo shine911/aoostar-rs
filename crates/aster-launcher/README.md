@@ -205,3 +205,89 @@ after successful `set_*` commands. On Linux `set_display_mode("follow")` is
 accepted but normalized to `"on"` by core (matching prior tray behavior).
 Capability `capabilities/default.json` grants `core:default` to the `main`
 window (enough for invoke + `event.listen`), verified in P2/P3.
+
+## Packaging notes (P4)
+
+### Windows
+
+- **WebView2 Runtime**: Tauri requires the Microsoft Edge WebView2 Runtime
+  (Evergreen). Windows 11 and up-to-date Windows 10 preinstall it. At startup
+  `src/webview2.rs` checks the per-machine/per-user EdgeUpdate client registry
+  keys (`{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}` `pv` value); if missing it
+  shows a native `MessageBoxW` with the download URL
+  (<https://developer.microsoft.com/microsoft-edge/webview2/>) and the process
+  exits with code 1 before Tauri starts. The fixed-version runtime is not
+  bundled (~150 MB+ tradeoff); the shared Evergreen runtime is updated by
+  Microsoft and smaller to distribute.
+- `windows/package-dist.ps1` checks that `ui/dist/index.html` exists, keeps the
+  portable layout (`aster-launcher.exe`, `bin\`, `hwbridge\`, `cfg\`, `fonts\`,
+  `launcher.toml`) and preserves an existing `launcher.toml`/`logs\`. The Tauri
+  frontend is embedded in `aster-launcher.exe`, so no web assets are copied.
+  `requireAdministrator` remains embedded via `build.rs` (`tauri-build`
+  `WindowsAttributes` with `aster-launcher.manifest` + `aster-launcher.ico`).
+- `release-windows.yml` (and `build.yml`) set up Node 24, run `npm ci` /
+  `npm run build` in `crates/aster-launcher/ui` before cargo; the Windows
+  build/package scripts still need manual verification on real Windows (see
+  QA checklist below).
+
+### Linux
+
+- Actual linked release-binary `DT_NEEDED` libraries: `libwebkit2gtk-4.1.so.0`,
+  `libgtk-3.so.0`, `libsoup-3.0.so.0`, `libjavascriptcoregtk-4.1.so.0`,
+  `libgdk-3`, `libgdk_pixbuf-2.0`, `libcairo`, `libgio/glib/gobject`,
+  `libdbus-1`, `libgcc_s`, `libm`, `libc`. No appindicator/ayatana SONAME.
+- **DEB** (`crates/aster-launcher/Cargo.toml`): `depends = "$auto,
+  libwebkit2gtk-4.1-0, libgtk-3-0"`; `$auto` picks up the remaining sonames.
+  Tested target: Debian 12+/Ubuntu 22.04+ (glibc >= 2.35 as built on the CI
+  `ubuntu-22.04` image).
+- **RPM** (Fedora 40+ / RHEL-family with WebKitGTK 4.1): explicit
+  `[package.metadata.generate-rpm.requires]` for `webkit2gtk4.1`,
+  `javascriptcoregtk4.1`, `libsoup3`, `gtk3`, `glib2`, `dbus-libs` (RPM family
+  package names; `cargo-generate-rpm` does not auto-detect sonames).
+- **Arch `linux/PKGBUILD`**: `depends = webkit2gtk-4.1, gtk3, libsoup3,
+  libdbus-1.so, libgcc_s.so, libudev.so`; `makedepends` adds `nodejs`, `npm`;
+  `build()` runs `npm ci && npm run build` in `ui/` before cargo.
+- `linux/package.sh` runs `npm ci && npm run build` whenever npm is available
+  (the WSL helper prebuilds the UI on the host and reuses `ui/dist` in the
+  container which has no Node). `ui/dist` and `node_modules` remain
+  gitignored; every binary-producing path builds the frontend first.
+- `build-from-wsl.sh` builds/checks the frontend on the host before
+  `cargo`/container work.
+
+## Manual QA checklist (real desktop, not run in WSL2/WSLg CI)
+
+The P3 behavior was verified on WSL2/WSLg X11 with a mock StatusNotifierWatcher
+and a temporary debug eval harness (no KDE Plasma, no Windows). Before
+releasing, verify manually:
+
+**KDE Plasma (X11 and Wayland)**
+- [ ] Tray icon appears in the system tray; left-click shows/focuses the
+      control window (hidden at startup, start hidden again after close).
+- [ ] Right-click tray menu contains only **Quit**; Quit blanks the LCD and
+      stops all children cleanly; relaunch works.
+- [ ] Closing the window hides it to tray; process and children stay alive;
+      left-click/tray reopen shows the same window (unsaved draft preserved).
+- [ ] Starting a second `aster-launcher` focuses the existing window and
+      exits; only one supervisor/child set exists.
+- [ ] Theme card selection is preview-only; **Save** persists `theme` and
+      restarts `asterctl`; **Discard changes** reverts; refresh/display apply
+      only changed fields; error toast + state refresh on failure.
+- [ ] Display mode On/Off and Follow (logs unsupported and applies On).
+- [ ] Child health status, log tail refresh, auto-refresh while visible,
+      open-logs-folder, quit confirmation, English/Vietnamese locale (set
+      `localStorage['aster-launcher.locale']='vi'` or Vietnamese system locale).
+- [ ] Dark and light system themes render correctly; blank window workaround
+      on NVIDIA Wayland if needed.
+
+**Windows 10/11**
+- [ ] Build/package with Node 20+ (`npm ci && npm run build` before
+      `cargo build --release`, then `hwbridge\build.ps1`,
+      `windows\package-dist.ps1`); verify dist layout, preserved
+      `launcher.toml`/logs and manifest (UAC prompt).
+- [ ] Missing-WebView2 dialog appears with download URL and exit code 1 on a
+      machine/VM without the runtime; normal startup works when installed.
+- [ ] Tray left-click shows/focuses, tray right-click only Quit, close hides,
+      second launch focuses existing window, UI Save/Reset/errors/log tail/quit
+      all work elevated.
+- [ ] Sleep/resume blanks then re-enumerates the UART; HwBridge sensors show
+      healthy status; Quit blanks LCD and leaves no orphaned children.

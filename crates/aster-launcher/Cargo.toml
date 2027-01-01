@@ -33,13 +33,24 @@ tempfile = "3"
 [target."cfg(target_os = \"linux\")".dependencies]
 signal-hook = "0.3"
 
+[target."cfg(windows)".dependencies]
+# Startup WebView2 Evergreen runtime check (MessageBox fallback).
+windows-sys = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [package.metadata.deb]
 name = "aoostar-rs"
 maintainer = "AOOSTAR contributors <noreply@example.invalid>"
 copyright = "2025 AOOSTAR contributors"
 section = "utils"
 priority = "optional"
-depends = "$auto"
+extended-description = "AOOSTAR LCD control panel and tray supervisor built with Tauri v2 and a Svelte UI."
+# $auto picks up the DT_NEEDED sonames (gtk3, libsoup3, javascriptcoregtk,
+# etc.); libwebkit2gtk-4.1-0 is listed explicitly as the primary runtime.
+depends = "$auto, libwebkit2gtk-4.1-0, libgtk-3-0"
 assets = [
   ["target/release/aster-launcher", "/usr/bin/aster-launcher", "755"],
   ["target/release/asterctl", "/usr/lib/aoostar-rs/asterctl", "755"],
@@ -74,3 +85,13 @@ assets = [
 ]
 post_install_script = "../../linux/rpm-postinst"
 post_uninstall_script = "../../linux/rpm-postun"
+
+# cargo-generate-rpm does not auto-detect shared-library dependencies; these
+# are the Fedora 40+ runtime package names for WebKitGTK 4.1 / GTK3.
+[package.metadata.generate-rpm.requires]
+"webkit2gtk4.1" = "*"
+"javascriptcoregtk4.1" = "*"
+libsoup3 = "*"
+gtk3 = "*"
+glib2 = "*"
+dbus-libs = "*"

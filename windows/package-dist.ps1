@@ -3,11 +3,14 @@
     Assembles a self-contained dist\ folder around aster-launcher.exe.
 
 .DESCRIPTION
-    Run after `cargo build --release` (builds aster-launcher, aster-sysinfo,
-    asterctl) and after building hwbridge\HwBridge.exe (see
-    docs/windows/README.md). Copies everything aster-launcher needs at
-    runtime into dist\, so that folder can be run in place or zipped up and
-    handed to another machine.
+    Run after building the frontend (`npm ci && npm run build` in
+    crates\aster-launcher\ui), after `cargo build --release` (builds
+    aster-launcher, aster-sysinfo, asterctl), and after building
+    hwbridge\HwBridge.exe (see docs/windows/README.md). The Tauri frontend is
+    embedded in aster-launcher.exe, so no web assets are copied to dist\;
+    copies everything else aster-launcher needs at runtime into dist\, so
+    that folder can be run in place or zipped up and handed to another
+    machine.
 
 .EXAMPLE
     .\windows\package-dist.ps1
@@ -17,6 +20,13 @@ $ErrorActionPreference = "Stop"
 # Repo root is the parent of this script's directory (windows\package-dist.ps1 -> repo root)
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
+
+$FrontendIndex = Join-Path $RepoRoot "crates\aster-launcher\ui\dist\index.html"
+if (-not (Test-Path $FrontendIndex)) {
+    throw ("Missing $FrontendIndex - build the frontend first: " +
+           "cd crates\aster-launcher\ui; npm ci; npm run build; " +
+           "then rebuild aster-launcher.exe with cargo build --release.")
+}
 
 $ReleaseDir = Join-Path $RepoRoot "target\release"
 $Dist = Join-Path $RepoRoot "dist"
@@ -49,7 +59,7 @@ if (Test-Path $Dist) {
             Remove-Item -Force $LauncherExe -ErrorAction Stop
         } catch {
             throw ("Cannot delete $LauncherExe - aster-launcher.exe appears to be running. " +
-                   "Quit it first (right-click its tray icon -> Quit All), then re-run this script.")
+                   "Quit it first (tray menu Quit, or Quit in the launcher window), then re-run this script.")
         }
     }
 

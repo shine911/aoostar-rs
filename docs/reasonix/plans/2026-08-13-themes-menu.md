@@ -1,5 +1,8 @@
 # Themes Menu Implementation Plan
 
+> **Historical note:** this documents the 2026-08 tray submenu implementation, which was later replaced by the Tauri v2 control window and `aster-launcher-core::actions` (see `crates/aster-launcher/README.md`). Kept for design history.
+
+
 > **For agentic workers:** implement this plan task-by-task — dispatch a fresh subagent per task with the native `task` tool (recommended for quality), or use the superpowers-executing-plans skill to work through it inline. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a Windows tray "Themes" sub-menu (Default / Cyberpunk / Interstellar / Cartoon) plus an `asterctl --theme <0-3>` flag that switches the LCD panel theme with official AOOSTAR-X semantics.

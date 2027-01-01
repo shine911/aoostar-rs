@@ -10,8 +10,15 @@ arch=('x86_64')
 url='https://github.com/shine911/aoostar-rs'
 license=('MIT' 'Apache-2.0')
 options=(!debug)
-depends=('libdbus-1.so' 'libgcc_s.so' 'libudev.so')
-makedepends=('cargo' 'pkgconf' 'systemd')
+depends=(
+  'webkit2gtk-4.1'
+  'gtk3'
+  'libsoup3'
+  'libdbus-1.so'
+  'libgcc_s.so'
+  'libudev.so'
+)
+makedepends=('cargo' 'pkgconf' 'systemd' 'nodejs' 'npm')
 optdepends=('plasma-workspace: KDE Plasma system-tray integration')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
@@ -19,11 +26,15 @@ source=()
 
 build() {
   cd "$startdir/.."
+  (cd crates/aster-launcher/ui && npm ci && npm run build)
   cargo build --locked --release -p aster-launcher -p asterctl -p aster-sysinfo
 }
 
 check() {
   cd "$startdir/.."
+  if [[ ! -f crates/aster-launcher/ui/dist/index.html ]]; then
+    (cd crates/aster-launcher/ui && npm ci && npm run build)
+  fi
   cargo test --locked -p aster-launcher-core -p aster-launcher -p aster-sysinfo
 }
 

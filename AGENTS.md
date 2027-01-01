@@ -26,7 +26,9 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
   (`cargo.exe` + `csc.exe` + `powershell.exe`) and produces `dist\` — needs the repo on `/mnt/c` and
   `aster-launcher.exe` not running. For direct cargo use: `export PATH="$HOME/.cargo/bin:$PATH"`.
 - Formatting: `cargo fmt --all -- --check` (repo is currently fmt-clean).
-- Windows (deployables): build on Windows (`cargo build --release`), then `windows/package-dist.ps1`.
+- Windows (deployables): build the frontend (`crates/aster-launcher/ui`: `npm ci && npm run build`), then
+  `cargo build --release`, `hwbridge\build.ps1`, and `windows/package-dist.ps1` (needs Node.js 20+ and the
+  WebView2 Runtime at runtime).
   `cargo test -p aster-launcher-core` runs unprivileged; `cargo test -p aster-launcher` on Windows
   still links a `requireAdministrator` manifest and needs an elevated shell or `__COMPAT_LAYER=RunAsInvoker`.
 - hwbridge (C#, Windows `powershell.exe`, also works from WSL): `.\hwbridge\build.ps1` — downloads the pinned
@@ -71,7 +73,9 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 
 - SPDX headers `MIT OR Apache-2.0` on Rust files; `#![forbid(non_ascii_idents)]` + `#![deny(unsafe_code)]` in binaries.
 - aster-launcher: never-panic contract — config/logging never return `Err` (bad TOML → defaults + log line);
-  Windows-only runtime; unit tests must stay cross-platform (Windows-only code is manually verified).
+  Windows/Linux desktop runtime (Tauri v2 + Svelte UI); unit tests must stay cross-platform (Windows-only code
+  is manually verified). Packaging/CI: `linux/package.sh` and `PKGBUILD` build the UI and declare WebKitGTK 4.1
+  runtime deps; `windows/package-dist.ps1` checks `ui/dist` and keeps the portable `dist\` layout.
 - Refresh intervals are constrained to {2, 5, 10, 30}s everywhere (`config.rs` `REFRESH_OPTIONS`, aster-sysinfo
   `--refresh` parser, `HwBridge.cs`). `refresh_time` (launcher.toml) is the shared option; legacy
   `sysinfo_refresh` / `hwbridge_refresh` still honored when it is unset (backward compat).

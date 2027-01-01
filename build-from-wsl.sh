@@ -15,6 +15,13 @@
 #                      toolchain directly from WSL (cargo.exe + csc.exe + powershell.exe)
 #     linux-packages   build Linux release binaries and DEB/RPM in dist-linux/
 #
+# Frontend prerequisite: the Tauri launcher embeds crates/aster-launcher/ui/dist.
+# `test`, `build`, `windows-check`, `windows-build` and `linux-packages` build
+# and check the Svelte/Vite frontend on the HOST with `npm ci && npm run check
+# && npm run build` (requires Node.js >=20 + npm) before cargo/container steps.
+# The container has no Node; linux/package.sh reuses the host-built ui/dist
+# when npm is unavailable.
+#
 # WHY this file exists / WSL gotchas it encodes (learned implementing refresh_time):
 #   1. cargo/rustc ARE installed on this WSL host but NOT on PATH.
 #        -> export PATH="$HOME/.cargo/bin:$PATH"
@@ -77,7 +84,8 @@ run_in_container() {
 }
 
 # Windows-target type-check: catches compile errors in the Windows-only code
-# (tray.rs, spawn_and_watch/kill_named in process.rs) that Linux tests skip.
+# (core process/job/power/device/display, tray/app WebView2 module) that Linux
+# tests skip.
 windows_check() {
     local cmd="rustup target add x86_64-pc-windows-msvc >/dev/null 2>&1 && cargo check -p aster-launcher --target x86_64-pc-windows-msvc"
     run_in_container "$cmd" "llvm" "/usr/lib/llvm-14/bin"
@@ -87,7 +95,7 @@ windows_check() {
 # Windows Rust toolchain, HwBridge.exe with the .NET Framework csc.exe, then
 # assemble dist\ via powershell.exe. Requires the repo on a /mnt/c path and
 # aster-launcher.exe NOT running (package-dist.ps1 refuses to overwrite a
-# running exe; quit it via the tray icon first).
+# running exe; quit it via the tray menu Quit or the launcher window first).
 windows_build() {
     echo "== windows release build (cargo.exe) =="
     cargo.exe build --release || return 1

@@ -1,33 +1,57 @@
 # Windows
 
+## Requirements
+
+- Windows 10/11 x64.
+- **Microsoft Edge WebView2 Runtime** (Evergreen). Windows 11 and up-to-date
+  Windows 10 normally have it preinstalled. If it is missing,
+  `aster-launcher.exe` shows a native message box with the download URL
+  (<https://developer.microsoft.com/microsoft-edge/webview2/>) and exits with
+  code 1 before starting Tauri. The portable distribution does not bundle the
+  ~150 MB fixed-version runtime; install the shared Evergreen runtime once.
+- [PawnIO](https://pawnio.eu/) for CPU/GPU/motherboard temperatures and GPU
+  load via `HwBridge.exe` (basic LCD control and system sensors work without
+  it).
+
 ## Build from source
 
 ### asterctl / aster-sysinfo
 
 1. Install Rust and Cargo, following the [Rust installation page](https://www.rust-lang.org/tools/install).
-   At least Rust version 1.88 is required.
-2. Checkout project:
+   At least Rust version 1.92 is required.
+2. Install **Node.js 20+ with npm** for the Svelte/Vite UI in
+   `crates\aster-launcher\ui`.
+3. Checkout project:
 
 ```shell
 git clone https://github.com/shine911/aoostar-rs.git
 cd aoostar-rs
 ```
 
-3. Build:
+4. Build the frontend first, then the binaries:
 
-```shell
+```powershell
+Push-Location crates\aster-launcher\ui
+npm ci
+npm run build
+Pop-Location
+
 cargo build --release
 ```
 
-The binaries will be located in `.\target\release\`.
+The binaries will be located in `.\target\release\`. The frontend is
+embedded into `aster-launcher.exe` by Tauri's default `custom-protocol`
+feature; `crates\aster-launcher\ui\dist` is generated and gitignored.
 
-Unlike Linux, no extra build dependencies (`libudev-dev` etc.) are required — the serial port and sysinfo crates
-use native Windows APIs.
+Unlike Linux, no extra C/system dev packages (`libudev-dev`, WebKitGTK, GTK3)
+are required — the serial port and sysinfo crates use native Windows APIs.
 
-Note for `aster-launcher`: its `requireAdministrator` manifest is linked into every binary built from that crate,
-including the unit-test harness, so `cargo test -p aster-launcher` fails with "requires elevation" (os error 740)
-in a normal shell. The launcher's unit tests now live in `aster-launcher-core` (`cargo test -p aster-launcher-core`
-needs no elevation); if you still run `-p aster-launcher`, use an elevated shell or prefix it with
+Note for `aster-launcher`: its `requireAdministrator` manifest is linked into
+every binary built from that crate, including the unit-test harness, so
+`cargo test -p aster-launcher` fails with "requires elevation" (os error 740)
+in a normal shell. The launcher's unit tests live in `aster-launcher-core`
+(`cargo test -p aster-launcher-core` needs no elevation); if you still run
+`-p aster-launcher`, use an elevated shell or prefix it with
 `__COMPAT_LAYER=RunAsInvoker` (PowerShell: `$env:__COMPAT_LAYER = "RunAsInvoker"`).
 
 ### hwbridge
@@ -75,18 +99,25 @@ mapping between AOOSTAR-X panel sensor labels and the labels `aster-sysinfo`/`hw
 
 ## Packaging and running
 
-After building `asterctl`, `aster-sysinfo`, and `aster-launcher` with `cargo build --release`,
-and `HwBridge.exe` as described above, assemble a self-contained folder:
+After building the frontend (`npm ci && npm run build` in
+`crates\aster-launcher\ui`), building `asterctl`, `aster-sysinfo`, and
+`aster-launcher` with `cargo build --release`, and building `HwBridge.exe` as
+described above, assemble a self-contained folder:
 
 ```powershell
 .\windows\package-dist.ps1
 ```
 
-This creates `dist\` containing `aster-launcher.exe` and everything it needs: the other 2 Rust
-binaries (in `dist\bin\`), `hwbridge\`, `cfg\`, `fonts\`, and a default `launcher.toml`. The
-`dist\` folder can be run in place or copied/zipped to another machine. Re-running the script
-keeps an existing `dist\launcher.toml` and `dist\logs\`, so your edits and logs survive a rebuild;
-quit a running `aster-launcher.exe` first, or the script will stop with an error.
+This creates `dist\` containing `aster-launcher.exe` and everything it needs:
+the other 2 Rust binaries (in `dist\bin\`), `hwbridge\`, `cfg\`, `fonts\`,
+and a default `launcher.toml`. The Tauri frontend is embedded in
+`aster-launcher.exe`, so no web assets are copied. It checks that
+`crates\aster-launcher\ui\dist\index.html` exists and reports if the
+frontend was not built. The `dist\` folder can be run in place or
+copied/zipped to another machine. Re-running the script keeps an existing
+`dist\launcher.toml` and `dist\logs\`, so your edits and logs survive a
+rebuild; quit a running `aster-launcher.exe` first, or the script will stop
+with an error.
 
 > **Security: put `dist\` somewhere only Administrators can write.**
 > `aster-launcher.exe` elevates once and its 3 children inherit that Administrator token, so
@@ -101,24 +132,35 @@ Double-click `dist\aster-launcher.exe` to start `aster-sysinfo`, `asterctl`, and
 hidden background processes — no console windows, no manually starting 3 separate tools.
 Windows will show a single Administrator prompt (hwbridge needs it to read hardware sensors,
 and the other 2 inherit the same elevated process so nothing else needs its own prompt). A tray
-icon appears once running; right-click it to see status (running / degraded), pick a refresh
-interval from the `Refresh time` sub-menu, or choose "Quit" at the bottom of the menu to stop
-everything.
+icon appears once running. **Left-click the tray icon** to open/focus the control window; the
+**right-click tray menu contains only Quit**. Closing the window hides it to the tray while the
+supervisor and children keep running. A second launch focuses the existing window via the Tauri
+single-instance plugin instead of starting another supervisor.
 
-Edit `dist\launcher.toml` to change the monitor config file name or the sensor refresh interval, then
-restart `aster-launcher.exe` to apply changes. `refresh_time` sets the refresh interval in seconds for
-*both* `aster-sysinfo` and `hwbridge`; allowed values are 2, 5, 10, or 30 (default 5). The legacy
-per-process keys `sysinfo_refresh` / `hwbridge_refresh` still work when `refresh_time` is not set.
+The control window shows child status (aster-sysinfo / asterctl / hwbridge healthy or problem),
+the config path, theme cards with preview thumbnails (Default, Cyberpunk, Interstellar, Cartoon —
+selecting is preview only until **Save**), refresh interval (2/5/10/30 s), display mode, the last
+200 lines of `launcher.log` with an open-logs button, and a confirmed **Quit application**
+button. **Save** applies only changed settings: it writes them back to `dist\launcher.toml`
+(comment-preserving) and restarts only the affected child (`aster-sysinfo`/`hwbridge` for refresh
+time, `asterctl` for theme); errors are shown in the UI and state is refreshed from the backend.
+**Discard changes** resets the draft to the applied values.
 
-You can also change the refresh interval live from the tray icon: right-click the tray icon and open
-the `Refresh time` sub-menu to pick `2s / 5s / 10s / 30s`. The chosen value is written back to
-`dist\launcher.toml` (survives restarts) and `aster-sysinfo` + `hwbridge` are restarted automatically
-to apply it; the active choice is marked with a check mark.
+Tray **Quit** and the window Quit button both run the shared shutdown: blank the LCD, wait for
+`asterctl` to apply it, stop all children, and exit. If the tray icon cannot be created (for
+example a broken session), the window is shown as a fallback instead of leaving an invisible
+process.
+
+Edit `dist\launcher.toml` to change the monitor config file name or the sensor refresh interval,
+then restart `aster-launcher.exe` to apply hand edits. `refresh_time` sets the refresh interval in
+seconds for *both* `aster-sysinfo` and `hwbridge`; allowed values are 2, 5, 10, or 30 (default 5).
+The legacy per-process keys `sysinfo_refresh` / `hwbridge_refresh` still work when `refresh_time`
+is not set. Choices changed in the control window are persisted automatically.
 
 ### LCD display control (on / off / follow screen state)
 
-The tray icon also has a `Display` sub-menu with three mutually exclusive modes (the active one is
-marked with a check mark):
+The control window's **Display** setting (and `display_mode` in `launcher.toml`) has three
+mutually exclusive modes:
 
 - **On** — the LCD stays on (default).
 - **Off** — the LCD turns off; `asterctl` keeps the serial port open and simply stops drawing, so
@@ -132,27 +174,29 @@ The choice is persisted as `display_mode = "on" | "off" | "follow"` in `dist\lau
 (survives restarts; the key is optional — when absent the LCD stays on). Internally the launcher
 writes the mode to `dist\cfg\display.state`, which `asterctl --display-state` polls on every refresh.
 
-**The LCD always turns off when the launcher stops.** The launcher touches `display.state` roughly
-every 2 seconds as a heartbeat (only its timestamp; the `on`/`off` content is rewritten, atomically,
-only when the state changes); if `asterctl` sees the file go stale (~10s) — the launcher was
-closed, killed in Task Manager, or crashed — it switches the display off and exits to free the
-serial port. Quitting from the tray (or `Quit` in the menu) blanks the display the same way before
-the child processes are stopped. If the launcher crashes or is killed, `aster-sysinfo` and
-`HwBridge.exe` stop with it immediately (they run in a kill-on-close Job Object), so a relaunch
-never ends up with two sets of sensor processes; `asterctl` is left out on purpose so it can
-blank the LCD first, then it exits on its own.
+**The LCD always turns off when the launcher stops.** The launcher's background state thread touches
+`display.state` roughly every 2 seconds as a heartbeat (only its timestamp; the `on`/`off` content is
+rewritten, atomically, only when the state changes); if `asterctl` sees the file go stale (~10s) —
+the launcher was closed, killed in Task Manager, or crashed — it switches the display off and exits
+to free the serial port. Quitting from the tray or window blanks the display the same way before the
+child processes are stopped. If the launcher crashes or is killed, `aster-sysinfo` and `HwBridge.exe`
+stop with it immediately (they run in a kill-on-close Job Object), so a relaunch never ends up with
+two sets of sensor processes; `asterctl` is left out on purpose so it can blank the LCD first, then
+it exits on its own.
 
 Each process's own output goes to `dist\logs\aster-sysinfo.log`, `dist\logs\asterctl.log`, and
 `dist\logs\hwbridge.log`; these are truncated at every launcher start, so a log always covers just
-the current run. A log that grows past 5 MB is moved to `<name>.log.1` (replacing the previous
-`.1`) — `launcher.log` at launcher start, a child's log whenever that child is (re)started — so
-the logs stay bounded on a machine that runs for weeks. If a process crashes while the launcher is running, it's automatically restarted
-and a marker line is appended to its log. The launcher's own problems (e.g. it couldn't create the
-tray icon) go to `dist\logs\launcher.log` — it has no console window to print them to.
+the current run. A log that grows past 5 MB is moved to `<name>.log.1` (replacing the previous `.1`)
+— `launcher.log` at launcher start, a child's log whenever that child is (re)started — so the logs
+stay bounded on a machine that runs for weeks. If a process crashes while the launcher is running,
+it is automatically restarted and a marker line is appended to its log. The launcher's own problems
+(e.g. it could not create the tray icon or WebView2 is missing) go to `dist\logs\launcher.log` /
+the startup message box.
 
-Only one launcher can run at a time: it holds `dist\.launcher.lock` while running, and a second
-instance (an accidental double-click, say) notes that in `launcher.log` and exits without starting
-a duplicate set of children.
+Only one launcher can run at a time: the Tauri single-instance plugin (named mutex + activation
+window) forwards a second launch to the running instance, which shows/focuses the control window
+and exits the duplicate before starting any children. The old `dist\.launcher.lock` file is no
+longer used.
 
 ## Sleep / resume behavior
 

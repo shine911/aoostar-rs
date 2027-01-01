@@ -112,9 +112,9 @@ jobs:
         working-directory: crates/aster-launcher/ui
         run: npm ci
 
-      - name: Build frontend
+      - name: Check and build frontend
         working-directory: crates/aster-launcher/ui
-        run: npm run build
+        run: npm run check && npm run build
 
       - name: Check Windows target
         run: cargo check -p aster-launcher --target x86_64-pc-windows-msvc
@@ -176,9 +176,9 @@ jobs:
         working-directory: crates/aster-launcher/ui
         run: npm ci
 
-      - name: Build frontend
+      - name: Check and build frontend
         working-directory: crates/aster-launcher/ui
-        run: npm run build
+        run: npm run check && npm run build
 
       - name: Install packaging tools
         run: cargo install cargo-deb cargo-generate-rpm --locked

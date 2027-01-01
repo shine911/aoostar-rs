@@ -8,6 +8,8 @@ mod commands;
 mod shutdown;
 mod state;
 mod tray;
+#[cfg(windows)]
+mod webview2;
 
 use aster_launcher_core::display;
 use aster_launcher_core::logging;
@@ -23,6 +25,11 @@ use std::time::Duration;
 use tauri::{Manager, WindowEvent};
 
 fn main() {
+    #[cfg(windows)]
+    if !webview2::ensure_available() {
+        std::process::exit(1);
+    }
+
     // Single-instance plugin: registered first so a second launch forwards
     // its args to the running app (which shows/focuses the window) and
     // exits before starting a second supervisor. On Linux it owns a D-Bus
