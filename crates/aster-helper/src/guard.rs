@@ -653,13 +653,35 @@ mod win {
             if ancestor.as_os_str().is_empty() {
                 continue;
             }
-            let attrs = attributes_without_reparse(ancestor)?;
-            if attrs & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            // Validate every *existing* ancestor (a path that does not exist
+            // yet may have not-yet-created parent components; the installer
+            // still requires the parent to exist when creating directories).
+            let meta = match std::fs::symlink_metadata(ancestor) {
+                Ok(meta) => meta,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => {
+                    return Err(format!(
+                        "{}: cannot inspect ancestor: {err}",
+                        ancestor.display()
+                    ));
+                }
+            };
+            if attributes_are_reparse(meta.file_attributes()) {
+                return Err(format!(
+                    "{} is a symlink, junction or other reparse point",
+                    ancestor.display()
+                ));
+            }
+            if !meta.is_dir() {
                 return Err(format!(
                     "{}: expected an ancestor directory",
                     ancestor.display()
                 ));
             }
+            // Check the ancestor's own parent chain for reparse points too
+            // (the loop visits them, but this also rejects reparse path
+            // components above an existing ancestor immediately).
+            let _ = attributes_without_reparse(ancestor)?;
             check_object(ancestor, trusted, DaclScope::for_ancestor(ancestor))?;
         }
         Ok(())
