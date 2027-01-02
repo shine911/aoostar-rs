@@ -3,11 +3,16 @@
     Assembles a self-contained dist\ folder around aster-launcher.exe.
 
 .DESCRIPTION
-    Run after `cargo build --release` (builds aster-launcher, aster-sysinfo,
-    asterctl) and after building hwbridge\HwBridge.exe (see
-    docs/windows/README.md). Copies everything aster-launcher needs at
-    runtime into dist\, so that folder can be run in place or zipped up and
-    handed to another machine.
+    Run after building the frontend (`npm ci && npm run build` in
+    crates\aster-launcher\ui), after `cargo build --release` (builds
+    aster-launcher, aster-sysinfo, asterctl, aster-helper), and after building
+    hwbridge\HwBridge.exe (see docs/windows/README.md). The Tauri frontend is
+    embedded in aster-launcher.exe, so no web assets are copied to dist\.
+    Copies the immutable runtime assets (bin\ incl. aster-helper.exe,
+    hwbridge\, cfg\, fonts\, launcher.default.toml) plus
+    windows\install.ps1 into dist\; user state (launcher.toml/logs) lives in
+    %LOCALAPPDATA%\aoostar-rs on the target machine, so dist\ contains no
+    mutable launcher.toml/logs.
 
 .EXAMPLE
     .\windows\package-dist.ps1
@@ -18,6 +23,13 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $RepoRoot
 
+$FrontendIndex = Join-Path $RepoRoot "crates\aster-launcher\ui\dist\index.html"
+if (-not (Test-Path $FrontendIndex)) {
+    throw ("Missing $FrontendIndex - build the frontend first: " +
+           "cd crates\aster-launcher\ui; npm ci; npm run build; " +
+           "then rebuild aster-launcher.exe with cargo build --release.")
+}
+
 $ReleaseDir = Join-Path $RepoRoot "target\release"
 $Dist = Join-Path $RepoRoot "dist"
 
@@ -25,8 +37,12 @@ $RequiredFiles = @(
     (Join-Path $ReleaseDir "aster-launcher.exe"),
     (Join-Path $ReleaseDir "aster-sysinfo.exe"),
     (Join-Path $ReleaseDir "asterctl.exe"),
+    (Join-Path $ReleaseDir "aster-helper.exe"),
+    (Join-Path $ReleaseDir "aster-uninstall.exe"),
     (Join-Path $RepoRoot "hwbridge\HwBridge.exe"),
-    (Join-Path $RepoRoot "hwbridge\lib\LibreHardwareMonitorLib.dll")
+    (Join-Path $RepoRoot "hwbridge\lib\LibreHardwareMonitorLib.dll"),
+    (Join-Path $RepoRoot "windows\launcher.default.toml"),
+    (Join-Path $RepoRoot "windows\install.ps1")
 )
 foreach ($file in $RequiredFiles) {
     if (-not (Test-Path $file)) {
@@ -35,9 +51,6 @@ foreach ($file in $RequiredFiles) {
 }
 
 $LauncherExe = Join-Path $Dist "aster-launcher.exe"
-$PreserveDir = $null
-$PreservedToml = $null
-$PreservedLogs = $null
 
 if (Test-Path $Dist) {
     # A running aster-launcher.exe holds a lock on its own image, so the
@@ -49,33 +62,25 @@ if (Test-Path $Dist) {
             Remove-Item -Force $LauncherExe -ErrorAction Stop
         } catch {
             throw ("Cannot delete $LauncherExe - aster-launcher.exe appears to be running. " +
-                   "Quit it first (right-click its tray icon -> Quit All), then re-run this script.")
+                   "Quit it first (tray menu Quit, or Quit in the launcher window), then re-run this script.")
         }
     }
 
-    # Preserve user-owned state across a rebuild: an edited launcher.toml and
-    # the accumulated logs must survive re-packaging.
-    $PreserveDir = Join-Path ([System.IO.Path]::GetTempPath()) ("aster-dist-" + [Guid]::NewGuid().ToString("N"))
-    New-Item -ItemType Directory -Force -Path $PreserveDir | Out-Null
-    if (Test-Path (Join-Path $Dist "launcher.toml")) {
-        Copy-Item (Join-Path $Dist "launcher.toml") $PreserveDir
-        $PreservedToml = Join-Path $PreserveDir "launcher.toml"
-    }
-    if (Test-Path (Join-Path $Dist "logs")) {
-        Copy-Item (Join-Path $Dist "logs") (Join-Path $PreserveDir "logs") -Recurse
-        $PreservedLogs = Join-Path $PreserveDir "logs"
-    }
-
+    # Old dist launcher.toml/logs are legacy A1 state and no longer belong in
+    # the portable layout (Windows state now lives in %LOCALAPPDATA%\aoostar-rs).
     Remove-Item -Recurse -Force $Dist
 }
 New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Dist "bin") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Dist "hwbridge") | Out-Null
 
-Write-Host "Copying binaries..."
+Write-Host "Copying binaries and installer..."
 Copy-Item (Join-Path $ReleaseDir "aster-launcher.exe") $Dist
 Copy-Item (Join-Path $ReleaseDir "aster-sysinfo.exe") (Join-Path $Dist "bin")
 Copy-Item (Join-Path $ReleaseDir "asterctl.exe") (Join-Path $Dist "bin")
+Copy-Item (Join-Path $ReleaseDir "aster-helper.exe") (Join-Path $Dist "bin")
+Copy-Item (Join-Path $ReleaseDir "aster-uninstall.exe") (Join-Path $Dist "uninstall.exe")
+Copy-Item (Join-Path $RepoRoot "windows\install.ps1") $Dist
 
 Write-Host "Copying hwbridge..."
 # Only what HwBridge.exe needs at runtime: the exe, its config (probes lib\),
@@ -89,10 +94,9 @@ Copy-Item (Join-Path $RepoRoot "hwbridge\licenses") (Join-Path $Dist "hwbridge\l
 Write-Host "Copying cfg..."
 Copy-Item (Join-Path $RepoRoot "cfg") (Join-Path $Dist "cfg") -Recurse
 
-# asterctl watches cfg\sensors for sensor-file changes and exits if the
-# directory does not exist yet when it starts watching. Created after the cfg
-# copy above (Copy-Item -Recurse would nest a second cfg\ inside an existing
-# destination directory) so asterctl never burns a crash+restart on first run.
+# Keep an empty cfg\sensors folder for backward-compatible/manual sensor
+# files; the launcher creates the active sensor directory under
+# %LOCALAPPDATA%\aoostar-rs\runtime\sensors and passes it via --sensor-path.
 New-Item -ItemType Directory -Force -Path (Join-Path $Dist "cfg\sensors") | Out-Null
 
 # asterctl resolves its default --font-dir ("fonts") relative to its working
@@ -101,21 +105,9 @@ New-Item -ItemType Directory -Force -Path (Join-Path $Dist "cfg\sensors") | Out-
 Write-Host "Copying fonts..."
 Copy-Item (Join-Path $RepoRoot "fonts") (Join-Path $Dist "fonts") -Recurse
 
-if ($PreservedToml) {
-    Write-Host "Keeping existing launcher.toml..."
-    Copy-Item $PreservedToml (Join-Path $Dist "launcher.toml")
-} else {
-    Write-Host "Copying default launcher.toml..."
-    Copy-Item (Join-Path $RepoRoot "windows\launcher.default.toml") (Join-Path $Dist "launcher.toml")
-}
+Write-Host "Copying packaged default config..."
+Copy-Item (Join-Path $RepoRoot "windows\launcher.default.toml") (Join-Path $Dist "launcher.default.toml")
 
-if ($PreservedLogs) {
-    Write-Host "Keeping existing logs..."
-    Copy-Item $PreservedLogs (Join-Path $Dist "logs") -Recurse
-}
-
-if ($PreserveDir) {
-    Remove-Item -Recurse -Force $PreserveDir
-}
-
-Write-Host "dist\ ready. Double-click dist\aster-launcher.exe to run."
+Write-Host "dist\ ready (includes install.ps1, uninstall.exe and bin\aster-helper.exe; no mutable launcher.toml/logs)."
+Write-Host "Primary UX: build and run windows\build-setup.ps1 -> aoostar-rs-<ref>-windows-x64-setup.exe"
+Write-Host "Fallback from an elevated PowerShell: .\dist\install.ps1"

@@ -1,5 +1,8 @@
 # Themes menu: design
 
+> **Historical note:** this documents the 2026-08 tray submenu implementation, which was later replaced by the Tauri v2 control window and `aster-launcher-core::actions` (see `crates/aster-launcher/README.md`). Kept for design history.
+
+
 - Date: 2026-08-13
 - Branch: `feat/themes`
 - Status: approved (2026-08-13), pending spec review

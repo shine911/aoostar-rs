@@ -15,18 +15,23 @@ The archive contains the `asterctl` and `aster-sysinfo` executables which you ca
 
 To build the `asterctl` and `aster-sysinfo` executables from source, you will first need to install Rust and Cargo.
 Follow the instructions on the [Rust installation page](https://www.rust-lang.org/tools/install).
-At least Rust version 1.88 is required.
+At least Rust version 1.92 is required. For `aster-launcher` you also need Node.js 20+ with npm to build the Svelte/Vite frontend in `crates/aster-launcher/ui` (see the main README).
 
 The project contains IDE settings for [RustRover](https://www.jetbrains.com/rust/) (or other JetBrain IDEs with the Rust
 plugin) to get you up and running in no time. This is not a requirement, everything can be easily built on the command line.
 
 Once you have installed Rust, the following commands can be used to build `asterclt` and all other binaries:
 
-1. On Linux, install required build dependencies (shown for Ubuntu 25.04):
+1. On Linux, install required build dependencies (shown for Debian/Ubuntu; `aster-launcher` is now a Tauri v2 app with a Svelte/Vite UI, so it additionally needs WebKitGTK 4.1, GTK3 and Node.js 20+):
 
 ```shell
-sudo apt install build-essential git pkg-config libudev-dev
+sudo apt install build-essential git pkg-config libudev-dev libdbus-1-dev \
+  libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev nodejs npm
 ```
+
+Install the Svelte/Vite frontend (`npm ci && npm run build` in
+`crates/aster-launcher/ui`) before plain `cargo build` commands; see the main
+README for the full Linux/Windows build and packaging instructions.
 
 2. Checkout project:
 
@@ -45,7 +50,7 @@ cargo build --release
 
 The binaries will be located in the `./target/release` folder.
 
->  A Debian package for easy installation is planned for the future!
+Debian packages (`.deb`), Fedora RPMs and an Arch PKGBUILD are available; see the main README.
 
 See [Linux systemd Service](linux/) on how to automatically switch off the LCD at boot up.
 

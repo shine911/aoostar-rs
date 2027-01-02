@@ -4,15 +4,19 @@
 // memory temperature and GPU load.
 //
 // Two output modes:
-//   --shm             write sensor values into the "AOOSTAR_HW_STATS" shared
-//                     memory region (slot 0 = HwBridge), consumed by
-//                     asterctl --shm. No file I/O. Default mode for the
-//                     launcher.
+//   --shm-global      write sensor values into the service-owned global
+//                     "Global\AOOSTAR_HW_STATS_SC" shared memory region
+//                     (slot 0 = HwBridge). Used by aoostar-helper (LocalSystem
+//                     service, session 0) so the interactive asterctl can read
+//                     it; the helper creates the mapping with an explicit DACL.
+//   --shm             legacy per-session "AOOSTAR_HW_STATS" region (slot 0),
+//                     consumed by asterctl --shm (kept CLI-compatible).
 //   <file> [refresh]  legacy mode: write a plain "label: value" text file
 //                     (default: cfg\sensors\hwbridge.txt) that asterctl
 //                     picks up via its sensor file watcher.
 //
-// Usage: HwBridge.exe --shm [refresh] [--raw] [--verbose]
+// Usage: HwBridge.exe --shm-global [refresh] [--raw] [--verbose]
+//        HwBridge.exe --shm [refresh] [--raw] [--verbose]
 //        HwBridge.exe <file> [refresh] [--raw] [--verbose]
 //   --raw      diagnostics: also publish every individual sensor under a
 //              raw "hw_<HardwareType>_<SensorType>_<Name>" key (~140 keys
@@ -100,7 +104,9 @@ namespace HwBridge
         private const int DefaultRefreshSeconds = 5;
 
         // Shared memory protocol constants (see crates/aster-hwstats).
-        private const string RegionName = "AOOSTAR_HW_STATS";
+        private const string DefaultRegionName = "AOOSTAR_HW_STATS";
+        private const string HelperRegionName = "Global\\AOOSTAR_HW_STATS_SC";
+        private static string RegionName = DefaultRegionName;
         private const long RegionSize = 128 * 1024;   // 2 slots x 64 KiB
         private const long SlotSize = 64 * 1024;
         private const long SlotOffset = 0;            // producer 0 = HwBridge
@@ -140,6 +146,7 @@ namespace HwBridge
         private static int Main(string[] args)
         {
             bool useShm = false;
+            bool useGlobalShm = false;
             string outPath = "cfg\\sensors\\hwbridge.txt";
             int refreshSeconds = DefaultRefreshSeconds;
             List<string> positional = new List<string>();
@@ -151,6 +158,11 @@ namespace HwBridge
                 {
                     useShm = true;
                 }
+                else if (arg == "--shm-global")
+                {
+                    useShm = true;
+                    useGlobalShm = true;
+                }
                 else if (arg == "--raw")
                 {
                     Raw = true;
@@ -161,12 +173,17 @@ namespace HwBridge
                 }
                 else if (arg.StartsWith("--", StringComparison.Ordinal))
                 {
-                    Console.Error.WriteLine("HwBridge: unknown flag '" + arg + "' ignored (known: --shm, --raw, --verbose).");
+                    Console.Error.WriteLine("HwBridge: unknown flag '" + arg + "' ignored (known: --shm, --shm-global, --raw, --verbose).");
                 }
                 else
                 {
                     positional.Add(arg);
                 }
+            }
+
+            if (useGlobalShm)
+            {
+                RegionName = HelperRegionName;
             }
 
             int next = 0;
@@ -539,8 +556,8 @@ namespace HwBridge
         }
 
         // Serializes the sensor values into the "label: value\n" payload and
-        // publishes it into slot 0 of the AOOSTAR_HW_STATS shared memory
-        // region. Odd/even seqlock: the sequence is first written as the odd
+        // publishes it into slot 0 of the selected shared memory region
+        // (AOOSTAR_HW_STATS, or Global\AOOSTAR_HW_STATS_SC with --shm-global). Odd/even seqlock: the sequence is first written as the odd
         // "in progress" marker, then the payload, then the final even value,
         // so readers never observe a half-written snapshot.
         private static void WriteSharedMemory(Dictionary<string, string> values)

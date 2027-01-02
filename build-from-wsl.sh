@@ -5,13 +5,22 @@
 #
 # Usage:
 #   ./build-from-wsl.sh [test|build|windows-check|windows-build|linux-packages]
-#     test             (default) rustfmt check + unit tests for aster-launcher & aster-sysinfo
+#     test             (default) rustfmt check + unit tests for aster-launcher-core,
+#                      aster-launcher, aster-sysinfo & aster-helper
 #     build            rustfmt check + debug build of aster-launcher & aster-sysinfo
-#     windows-check    rustfmt check + `cargo check` of aster-launcher for x86_64-pc-windows-msvc
-#                      (compiles the Windows-only tray/process code, which Linux tests skip)
+#     windows-check    rustfmt check + `cargo check` of aster-launcher + aster-helper (and
+#                      their core dependency) for x86_64-pc-windows-msvc (compiles the
+#                      Windows-only tray/core/service code, which Linux tests skip)
 #     windows-build    build the REAL deployable Windows binaries by calling the Windows
 #                      toolchain directly from WSL (cargo.exe + csc.exe + powershell.exe)
 #     linux-packages   build Linux release binaries and DEB/RPM in dist-linux/
+#
+# Frontend prerequisite: the Tauri launcher embeds crates/aster-launcher/ui/dist.
+# `test`, `build`, `windows-check`, `windows-build` and `linux-packages` build
+# and check the Svelte/Vite frontend on the HOST with `npm ci && npm run check
+# && npm run build` (requires Node.js >=20 + npm) before cargo/container steps.
+# The container has no Node; linux/package.sh reuses the host-built ui/dist
+# when npm is unavailable.
 #
 # WHY this file exists / WSL gotchas it encodes (learned implementing refresh_time):
 #   1. cargo/rustc ARE installed on this WSL host but NOT on PATH.
@@ -25,7 +34,7 @@
 #      (the repo's own target/ stays untouched; nothing to chown afterwards).
 #   5. `cargo fmt` works on the HOST (no compilation needed) -- run it there.
 #   6. Cross-checking the WINDOWS target from WSL needs a Windows resource compiler:
-#      aster-launcher's build.rs (winresource) panics without `llvm-rc`.
+#      aster-launcher's build.rs (tauri-build WindowsAttributes) needs `llvm-rc`.
 #        -> apt-get install llvm  (provides /usr/lib/llvm-14/bin/llvm-rc)
 #        -> rustup target add x86_64-pc-windows-msvc
 #        -> PATH must include /usr/lib/llvm-14/bin
@@ -45,7 +54,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TOOLCHAIN="${TOOLCHAIN:-1.97}"   # must satisfy workspace rust-version = "1.88"
+TOOLCHAIN="${TOOLCHAIN:-1.97}"   # must satisfy workspace rust-version = "1.92"
 ACTION="${1:-test}"
 
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -65,7 +74,7 @@ run_in_container() {
         debian:bookworm-slim \
         bash -lc "
             apt-get update -qq >/dev/null 2>&1 &&
-            apt-get install -y -qq gcc curl libdbus-1-dev $extra_pkgs >/dev/null 2>&1 &&
+            apt-get install -y -qq gcc curl pkg-config libdbus-1-dev libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev $extra_pkgs >/dev/null 2>&1 &&
             curl -sSf https://sh.rustup.rs -o /tmp/rustup.sh &&
             sh /tmp/rustup.sh -y --profile minimal --default-toolchain $TOOLCHAIN >/dev/null 2>&1 &&
             export PATH=\"\$HOME/.cargo/bin${extra_path:+:$extra_path}:\$PATH\" &&
@@ -75,9 +84,10 @@ run_in_container() {
 }
 
 # Windows-target type-check: catches compile errors in the Windows-only code
-# (tray.rs, spawn_and_watch/kill_named in process.rs) that Linux tests skip.
+# (core process/job/power/device/display, tray/app WebView2 module) that Linux
+# tests skip.
 windows_check() {
-    local cmd="rustup target add x86_64-pc-windows-msvc >/dev/null 2>&1 && cargo check -p aster-launcher --target x86_64-pc-windows-msvc"
+    local cmd="rustup target add x86_64-pc-windows-msvc >/dev/null 2>&1 && cargo check -p aster-launcher -p aster-helper --target x86_64-pc-windows-msvc"
     run_in_container "$cmd" "llvm" "/usr/lib/llvm-14/bin"
 }
 
@@ -85,7 +95,7 @@ windows_check() {
 # Windows Rust toolchain, HwBridge.exe with the .NET Framework csc.exe, then
 # assemble dist\ via powershell.exe. Requires the repo on a /mnt/c path and
 # aster-launcher.exe NOT running (package-dist.ps1 refuses to overwrite a
-# running exe; quit it via the tray icon first).
+# running exe; quit it via the tray menu Quit or the launcher window first).
 windows_build() {
     echo "== windows release build (cargo.exe) =="
     cargo.exe build --release || return 1
@@ -96,12 +106,21 @@ windows_build() {
     echo "== package dist (powershell.exe) =="
     (cd "$REPO_ROOT" && powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/package-dist.ps1) || return 1
 
-    echo "done. dist\ is ready: double-click dist\\aster-launcher.exe."
+    echo "done. dist\ is ready (includes install.ps1). From an elevated PowerShell: .\dist\install.ps1"
 }
 
 linux_packages() {
     local cmd="apt-get install -y -qq gcc curl git pkg-config libudev-dev libdbus-1-dev desktop-file-utils dpkg-dev rpm >/dev/null 2>&1 && cargo install cargo-deb cargo-generate-rpm --locked >/dev/null 2>&1 && /work/linux/package.sh all && chown -R \$(stat -c %u:%g /work) /work/dist-linux"
     run_in_container "$cmd"
+}
+
+# Plain cargo builds embed crates/aster-launcher/ui/dist via Tauri's
+# custom-protocol default feature, so build the Svelte/Vite frontend first
+# (Node >=20 + npm must be available on the host).
+build_frontend() {
+    echo "== frontend check + build (host npm) =="
+    command -v npm >/dev/null || { echo "npm (Node >=20) is required to build crates/aster-launcher/ui" >&2; exit 2; }
+    (cd "$REPO_ROOT/crates/aster-launcher/ui" && npm ci && npm run check && npm run build)
 }
 
 fmt_check() {
@@ -119,20 +138,24 @@ fmt_check() {
 case "$ACTION" in
     test)
         fmt_check
+        build_frontend
         echo "== tests (container) =="
-        run_in_container "cargo test -p aster-launcher && cargo test -p aster-sysinfo"
+        run_in_container "cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo -p aster-helper"
         ;;
     build)
         fmt_check
+        build_frontend
         echo "== build (container) =="
         run_in_container "cargo build -p aster-launcher -p aster-sysinfo"
         ;;
     windows-check)
         fmt_check
+        build_frontend
         echo "== windows-target check (container) =="
         windows_check
         ;;
     windows-build)
+        build_frontend
         echo "== real windows build (direct from WSL) =="
         windows_build
         ;;

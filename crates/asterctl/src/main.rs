@@ -75,9 +75,11 @@ struct Args {
     #[arg(long, default_value_t = String::from("cfg/sensors"))]
     sensor_path: String,
 
-    /// Also read hardware sensor values from the "AOOSTAR_HW_STATS" shared
-    /// memory region (written by `HwBridge.exe --shm`). Sensor files are
-    /// still read as before; shared-memory values win on key conflicts.
+    /// Also read hardware sensor values from shared memory: `aster-sysinfo`
+    /// in the per-session "AOOSTAR_HW_STATS" region, and on Windows the
+    /// helper service's read-only "Global\AOOSTAR_HW_STATS_SC" region
+    /// (written by `HwBridge.exe --shm-global`). Sensor files are still read
+    /// as before; shared-memory values win on key conflicts.
     #[arg(long)]
     shm: bool,
 
@@ -407,7 +409,7 @@ fn run_sensor_panel<B: Into<PathBuf>>(
     // Shared-memory sensor source (HwBridge): polled on every render
     // iteration; values are merged into the same map as the file slurper.
     let mut shm_provider = if use_shm {
-        info!("Shared memory sensor source enabled (AOOSTAR_HW_STATS)");
+        info!("Shared memory sensor source enabled (AOOSTAR_HW_STATS + Windows helper region)");
         Some(SharedMemoryProvider::new())
     } else {
         None

@@ -21,11 +21,23 @@ fi
 package_version="${package_version//-/.}"
 artifact_base="$out/aoostar-rs-${raw_version}-Linux-x64"
 mkdir -p "$out"
-command -v cargo >/dev/null || { echo "cargo is required (Rust 1.88+)" >&2; exit 2; }
+command -v cargo >/dev/null || { echo "cargo is required (Rust 1.92+)" >&2; exit 2; }
+# Plain cargo builds embed crates/aster-launcher/ui/dist via Tauri's
+# custom-protocol feature. Build the Svelte/Vite frontend whenever npm is
+# available; the WSL helper prebuilds it on the host before entering the
+# container (which has no Node), in which case reuse that dist/.
+if command -v npm >/dev/null 2>&1; then
+  (cd "$root/crates/aster-launcher/ui" && npm ci && npm run build)
+elif [[ -f "$root/crates/aster-launcher/ui/dist/index.html" ]]; then
+  echo "npm not found; using prebuilt crates/aster-launcher/ui/dist" >&2
+else
+  echo "npm (Node >=20) is required to build crates/aster-launcher/ui (or prebuild ui/dist)" >&2
+  exit 2
+fi
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$root/linux/io.github.shine911.aoostar.desktop"
 fi
-cargo build --release -p aster-launcher -p asterctl -p aster-sysinfo
+cargo build --release --locked -p aster-launcher -p asterctl -p aster-sysinfo
 case "$action" in
   deb|all)
     command -v cargo-deb >/dev/null || { echo "cargo-deb is required: cargo install cargo-deb" >&2; exit 2; }

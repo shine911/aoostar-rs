@@ -1,5 +1,6 @@
-# aster-launcher configuration. Edit these values, then restart
-# aster-launcher.exe to apply them.
+# aster-launcher configuration. Choices made in the launcher window (theme,
+# refresh time, display mode) are written back here. Edits made by hand take
+# effect after restarting aster-launcher.exe.
 
 # AOOSTAR-X panel config file passed to asterctl's --config option.
 monitor_config = "Monitor3.json"
@@ -20,7 +21,7 @@ refresh_time = 5
 # recovers from the soft re-init alone (fresh serial handle + OpenTFT 0x0B).
 restart_uart_on_resume = true
 
-# LCD display mode, selectable live from the tray icon's "Display" sub-menu.
+# LCD display mode, selectable live from the launcher window's Display control.
 # Allowed values: "on" (default), "off", "follow".
 #   on     - LCD stays on (normal operation).
 #   off    - LCD turns off until you pick "on" again (asterctl keeps the

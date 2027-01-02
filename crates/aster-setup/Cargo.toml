@@ -1,0 +1,58 @@
+[package]
+name = "aster-setup"
+version = "0.7.1"
+description = "AOOSTAR LCD Windows installer and uninstaller (native Win32 GUI, embedded payload)"
+rust-version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "aster_setup"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aster-setup"
+path = "src/bin/aster_setup.rs"
+
+[[bin]]
+name = "aster-uninstall"
+path = "src/bin/aster_uninstall.rs"
+
+[dependencies]
+chrono = "0.4"
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.142"
+flate2 = "1"
+zip = { version = "=2.2.2", default-features = false, features = ["deflate-flate2", "flate2"] }
+
+[target."cfg(windows)".dependencies]
+aster-helper = { path = "../aster-helper" }
+windows-sys = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Services",
+    "Win32_System_SystemServices",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winresource = "=0.1.31"
+
+[dev-dependencies]
+tempfile = "3"

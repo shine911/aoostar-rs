@@ -1,0 +1,43 @@
+[package]
+name = "aster-helper"
+version = "0.1.0"
+description = "AOOSTAR LCD Windows helper service (HwBridge sensors + UART recovery)"
+
+rust-version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "aster_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "aster-helper"
+path = "src/main.rs"
+
+[dependencies]
+aster-hwstats = { path = "../aster-hwstats" }
+chrono = "0.4"
+serde = { version = "1.0.219", features = ["derive"] }
+serde_json = "1.0.142"
+
+[target."cfg(windows)".dependencies]
+aster-launcher-core = { path = "../aster-launcher-core" }
+windows-sys = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+] }
