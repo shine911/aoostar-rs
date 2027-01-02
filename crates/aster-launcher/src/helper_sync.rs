@@ -11,6 +11,17 @@ use aster_helper::client;
 use aster_launcher_core::logging;
 use std::path::Path;
 
+fn helper_error_with_hint(message: String) -> String {
+    let lower = message.to_lowercase();
+    if lower.contains("programdata") || lower.contains("log") {
+        format!(
+            "{message} (re-run install.ps1 from an elevated PowerShell or reinstall the helper service)"
+        )
+    } else {
+        message
+    }
+}
+
 fn status_summary(response: &aster_helper::HelperResponse) -> String {
     match response.status.as_ref() {
         Some(status) => format!(
@@ -71,9 +82,11 @@ pub fn startup_ensure(refresh_secs: u16, log_path: &Path) {
                 Ok(response) => {
                     log(&format!(
                         "helper: EnsureSensors({refresh_secs}s) failed: {}",
-                        response
-                            .error
-                            .unwrap_or_else(|| "unknown helper error".to_string())
+                        helper_error_with_hint(
+                            response
+                                .error
+                                .unwrap_or_else(|| "unknown helper error".to_string())
+                        )
                     ));
                 }
                 Err(err) => {
@@ -107,9 +120,11 @@ pub fn ensure_sensors_on_refresh(refresh_secs: u16, log_path: &Path) {
             log_path,
             &format!(
                 "helper: EnsureSensors({refresh_secs}s) after refresh change failed: {} (app continues in basic mode)",
-                response
-                    .error
-                    .unwrap_or_else(|| "unknown helper error".to_string())
+                helper_error_with_hint(
+                    response
+                        .error
+                        .unwrap_or_else(|| "unknown helper error".to_string())
+                )
             ),
         ),
         Err(err) => logging::append_line(

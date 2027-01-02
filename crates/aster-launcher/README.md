@@ -75,7 +75,13 @@ replaced).
   `ShellExecuteExW(verb="runas")`, verifies canonical
   `<install>\bin\aster-helper.exe` via `aster_helper::install_root_from_exe`,
   then runs the fixed helper `--install-service` (UAC cancel -> friendly error;
-  waits for exit and polls refreshed status). This is defense-in-depth only
+  waits for exit and polls refreshed status). The helper itself prepares
+  `%ProgramData%\aoostar-rs\logs` safely during `--install-service` and
+  service startup (`ensure_program_data_logs`, KnownFolder
+  `FOLDERID_ProgramData`, creation-time SDDL ACL/quarantine-by-rename), so the
+  in-app **Install helper service** button or a manual copy works without
+  `install.ps1`; errors from `EnsureSensors` mention re-running `install.ps1`
+  if the helper cannot prepare its logs. This is defense-in-depth only
   (signed installer/C is the real boundary). Non-Windows returns
   `helper_state: "unsupported"`, `pawnio_state: "not_applicable"` and a clear
   error from `install_helper_service`. The onboarding Setup, Logs Diagnostics

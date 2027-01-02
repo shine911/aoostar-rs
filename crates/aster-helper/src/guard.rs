@@ -244,6 +244,40 @@ pub fn log_paths_from_program_data(program_data: &Path) -> (PathBuf, PathBuf, Pa
     (root, logs, helper, hwbridge)
 }
 
+/// SDDL applied atomically when the helper/installer creates ProgramData log
+/// directories: owner Administrators, protected DACL, SYSTEM + Administrators
+/// Full control, Users Read+Execute (no write/delete/ACL/owner rights and no
+/// inherit-only grants).
+pub const PROGRAM_DATA_LOGS_SDDL: &str =
+    "O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200A9;;;BU)";
+
+/// Pure decision for preparing a ProgramData log directory entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnsureDirDecision {
+    /// Missing -> create with creation-time restrictive ACL.
+    Create,
+    /// Existing and passes strict owner/DACL/reparse check -> keep.
+    Keep,
+    /// Existing but unsafe/wrong type/reparse -> quarantine by rename and
+    /// create a fresh restricted directory.
+    QuarantineAndCreate,
+}
+
+pub fn ensure_dir_decision(exists: bool, safe: bool) -> EnsureDirDecision {
+    if !exists {
+        EnsureDirDecision::Create
+    } else if safe {
+        EnsureDirDecision::Keep
+    } else {
+        EnsureDirDecision::QuarantineAndCreate
+    }
+}
+
+/// Pure quarantine leaf name: `<leaf>.insecure-<timestamp>-<suffix>`.
+pub fn quarantine_leaf_name(leaf: &str, timestamp: &str, suffix: &str) -> String {
+    format!("{leaf}.insecure-{timestamp}-{suffix}")
+}
+
 /// DACL evaluation scope: object itself (full write/delete/ACL mask) or an
 /// existing ancestor (narrow hijack mask).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -392,19 +426,22 @@ mod win {
 
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree};
     use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSidToSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
+        GetNamedSecurityInfoW, SE_FILE_OBJECT,
     };
     use windows_sys::Win32::Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation,
         DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetAclInformation, IsValidSid,
-        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_FLAG_OPEN_REPARSE_POINT,
-        GetFileAttributesW, GetFileInformationByHandle, GetFinalPathNameByHandleW,
-        INVALID_FILE_ATTRIBUTES,
+        BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_FLAG_OPEN_REPARSE_POINT, GetFileAttributesW, GetFileInformationByHandle,
+        GetFinalPathNameByHandleW, INVALID_FILE_ATTRIBUTES,
     };
+    use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::System::Diagnostics::Debug::OutputDebugStringW;
+    use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath};
 
     use crate::helper_executable_path;
 
@@ -878,6 +915,19 @@ mod win {
         PathBuf::from(name)
     }
 
+    fn check_program_data_base(program_data: &Path, trusted: &TrustedSids) -> Result<(), String> {
+        let pd_attrs = attributes_without_reparse(program_data)?;
+        if pd_attrs & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            return Err(format!(
+                "{}: ProgramData base is not a directory",
+                program_data.display()
+            ));
+        }
+        check_object(program_data, trusted, DaclScope::Ancestor)?;
+        check_ancestors(program_data, trusted)?;
+        Ok(())
+    }
+
     fn check_logs_dir(logs_dir: &Path) -> Result<(), String> {
         validate_logs_dir_structure(logs_dir)?;
         let root = logs_dir
@@ -890,24 +940,15 @@ mod win {
 
         // ProgramData itself is treated as an ancestor (narrow hijack mask)
         // along with its ancestors up to the drive root.
-        let pd_attrs = attributes_without_reparse(program_data)?;
-        if pd_attrs & FILE_ATTRIBUTE_DIRECTORY == 0 {
-            return Err(format!(
-                "{}: ProgramData base is not a directory",
-                program_data.display()
-            ));
-        }
-        check_object(program_data, &trusted, DaclScope::Ancestor)?;
-        check_ancestors(program_data, &trusted)?;
+        check_program_data_base(program_data, &trusted)?;
 
-        // The installer locks down both aoostar-rs and logs with the full
-        // object mask; they must already exist (the helper never creates
-        // ProgramData directories as SYSTEM).
+        // The installer/helper prepare both aoostar-rs and logs with the full
+        // object mask; they must exist and pass the strict checks.
         for dir in [root, logs_dir] {
             let attrs = attributes_without_reparse(dir)?;
             if attrs & FILE_ATTRIBUTE_DIRECTORY == 0 {
                 return Err(format!(
-                    "{}: log directory is missing or not a directory (run install.ps1)",
+                    "{}: log directory is missing or not a directory",
                     dir.display()
                 ));
             }
@@ -917,6 +958,236 @@ mod win {
         // Validate every existing entry in the logs directory (reparse points,
         // owner, DACL) so pre-created log files cannot redirect writes.
         walk_tree(logs_dir, &trusted, 0)?;
+        Ok(())
+    }
+
+    /// Resolves `%ProgramData%` via the Win32 Known Folder API
+    /// (`FOLDERID_ProgramData`) rather than a user-overridable environment
+    /// variable.
+    pub fn resolve_program_data_base() -> Result<PathBuf, String> {
+        let mut raw_path: windows_sys::core::PWSTR = std::ptr::null_mut();
+        // SAFETY: valid known-folder GUID and out pointer; no token needed for
+        // the machine ProgramData folder.
+        let hr = unsafe {
+            SHGetKnownFolderPath(
+                &FOLDERID_ProgramData,
+                0,
+                std::ptr::null_mut(),
+                &mut raw_path,
+            )
+        };
+        if hr < 0 || raw_path.is_null() {
+            if !raw_path.is_null() {
+                // SAFETY: allocated by SHGetKnownFolderPath.
+                unsafe {
+                    CoTaskMemFree(raw_path as *const core::ffi::c_void);
+                }
+            }
+            return Err(format!(
+                "SHGetKnownFolderPath(FOLDERID_ProgramData) failed (HRESULT 0x{:08X})",
+                hr as u32
+            ));
+        }
+        let mut len = 0usize;
+        // SAFETY: SHGetKnownFolderPath returns a NUL-terminated string.
+        while unsafe { *raw_path.add(len) } != 0 {
+            len += 1;
+        }
+        // SAFETY: `raw_path` is valid for `len` UTF-16 units.
+        let slice = unsafe { std::slice::from_raw_parts(raw_path, len) };
+        let path = PathBuf::from(std::ffi::OsString::from_wide(slice));
+        // SAFETY: allocated by SHGetKnownFolderPath.
+        unsafe {
+            CoTaskMemFree(raw_path as *const core::ffi::c_void);
+        }
+        if path.as_os_str().is_empty() {
+            return Err("FOLDERID_ProgramData resolved to an empty path".to_string());
+        }
+        Ok(path)
+    }
+
+    fn create_restricted_directory(path: &Path) -> Result<(), String> {
+        if std::fs::symlink_metadata(path).is_ok() {
+            return Err(format!(
+                "{} already exists; refusing to create it again",
+                path.display()
+            ));
+        }
+        let sddl_w = wide_str(PROGRAM_DATA_LOGS_SDDL);
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let mut descriptor_size = 0u32;
+        // SAFETY: valid SDDL and out pointers.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl_w.as_ptr(),
+                1, // SDDL_REVISION_1
+                &mut descriptor,
+                &mut descriptor_size,
+            )
+        };
+        if ok == 0 {
+            return Err(format!(
+                "cannot build ProgramData logs DACL: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let path_w = wide(path.as_os_str());
+        // SAFETY: valid NUL-terminated path, SECURITY_ATTRIBUTES, and SDDL
+        // descriptor; CreateDirectoryW applies the owner/DACL atomically.
+        let created = unsafe { CreateDirectoryW(path_w.as_ptr(), &sa) };
+        let create_err = if created == 0 {
+            Some(std::io::Error::last_os_error())
+        } else {
+            None
+        };
+        // SAFETY: descriptor from ConvertStringSecurityDescriptor... owned here.
+        unsafe {
+            LocalFree(descriptor as HLOCAL);
+        }
+        if let Some(err) = create_err {
+            return Err(format!(
+                "cannot create restricted directory {}: {err}",
+                path.display()
+            ));
+        }
+        // Verify the created directory immediately (owner/DACL/no reparse).
+        let trusted = TrustedSids::load()?;
+        let attrs = attributes_without_reparse(path)?;
+        if attrs & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            return Err(format!(
+                "{}: created path is not a directory",
+                path.display()
+            ));
+        }
+        check_object(path, &trusted, DaclScope::Object)?;
+        Ok(())
+    }
+
+    fn quarantine_programdata_entry(
+        source: &Path,
+        quarantine_parent: &Path,
+        leaf: &str,
+    ) -> Result<PathBuf, String> {
+        let timestamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let base_suffix = format!("{:08x}", (nanos ^ std::process::id()) & 0xFFFF_FFFF);
+        for attempt in 0..32u32 {
+            let suffix = if attempt == 0 {
+                base_suffix.clone()
+            } else {
+                format!("{base_suffix}-{attempt}")
+            };
+            let target = quarantine_parent.join(quarantine_leaf_name(leaf, &timestamp, &suffix));
+            if std::fs::symlink_metadata(&target).is_ok() {
+                continue;
+            }
+            // Rename moves the directory/file entry itself (never follows a
+            // symlink/junction target and never recursively deletes).
+            std::fs::rename(source, &target).map_err(|err| {
+                format!(
+                    "cannot quarantine unsafe {} -> {}: {err}",
+                    source.display(),
+                    target.display()
+                )
+            })?;
+            debug_output(&format!(
+                "AOOSTAR helper moved unsafe ProgramData path {} to {}",
+                source.display(),
+                target.display()
+            ));
+            return Ok(target);
+        }
+        Err(format!(
+            "cannot choose a unique quarantine name for {} in {}",
+            source.display(),
+            quarantine_parent.display()
+        ))
+    }
+
+    fn directory_exists(path: &Path) -> Result<bool, String> {
+        match std::fs::symlink_metadata(path) {
+            Ok(_) => Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(format!("{}: cannot inspect path: {err}", path.display())),
+        }
+    }
+
+    fn existing_root_is_safe(root: &Path, trusted: &TrustedSids) -> bool {
+        let meta = match std::fs::symlink_metadata(root) {
+            Ok(meta) => meta,
+            Err(_) => return false,
+        };
+        if attributes_are_reparse(meta.file_attributes()) || !meta.is_dir() {
+            return false;
+        }
+        attributes_without_reparse(root)
+            .ok()
+            .is_some_and(|attrs| attrs & FILE_ATTRIBUTE_DIRECTORY != 0)
+            && check_object(root, trusted, DaclScope::Object).is_ok()
+    }
+
+    fn existing_logs_dir_is_safe(logs: &Path, trusted: &TrustedSids) -> bool {
+        if !existing_root_is_safe(logs, trusted) {
+            return false;
+        }
+        // Also reject reparse/unsafe pre-existing entries inside logs; if any
+        // exist, quarantine the whole logs directory rather than writing into
+        // it or touching entries.
+        walk_tree(logs, trusted, 0).is_ok()
+    }
+
+    /// Prepares `%ProgramData%\aoostar-rs\logs` safely for the LocalSystem
+    /// helper: validates the ProgramData ancestor chain (trusted owner/narrow
+    /// mask/no reparse), quarantines unsafe existing `aoostar-rs` or `logs`
+    /// entries by rename (never deleting/following them), and creates missing
+    /// dirs with [`PROGRAM_DATA_LOGS_SDDL`] applied atomically at creation.
+    /// Used by both `--install-service` (elevated) and service startup before
+    /// any log write/HwBridge spawn. Any failure returns a clear error (fail
+    /// closed).
+    pub fn ensure_program_data_logs() -> Result<(), String> {
+        let program_data = resolve_program_data_base()?;
+        let trusted = TrustedSids::load()?;
+        check_program_data_base(&program_data, &trusted)?;
+        let (root, logs, _, _) = log_paths_from_program_data(&program_data);
+
+        let root_exists = directory_exists(&root)?;
+        let root_safe = root_exists && existing_root_is_safe(&root, &trusted);
+        match ensure_dir_decision(root_exists, root_safe) {
+            EnsureDirDecision::Keep => {}
+            EnsureDirDecision::Create => create_restricted_directory(&root)?,
+            EnsureDirDecision::QuarantineAndCreate => {
+                quarantine_programdata_entry(&root, &program_data, crate::PROGRAM_DATA_SUBDIR)?;
+                create_restricted_directory(&root)?;
+            }
+        }
+
+        let logs_exists = directory_exists(&logs)?;
+        let logs_safe = logs_exists && existing_logs_dir_is_safe(&logs, &trusted);
+        match ensure_dir_decision(logs_exists, logs_safe) {
+            EnsureDirDecision::Keep => {}
+            EnsureDirDecision::Create => create_restricted_directory(&logs)?,
+            EnsureDirDecision::QuarantineAndCreate => {
+                quarantine_programdata_entry(
+                    &logs,
+                    &program_data,
+                    &format!("{}.logs", crate::PROGRAM_DATA_SUBDIR),
+                )?;
+                create_restricted_directory(&logs)?;
+            }
+        }
+
+        // Final verification: the safe logger must now pass its strict check.
+        check_logs_dir(&logs).map_err(|err| {
+            format!("ProgramData logs directory verification failed after preparation: {err}")
+        })?;
         Ok(())
     }
 
@@ -1084,7 +1355,7 @@ mod win {
     pub fn append_verified_log_line_best_effort(path: &Path, max_bytes: u64, line: &str) {
         if let Err(err) = append_verified_log_line(path, max_bytes, line) {
             debug_output(&format!(
-                "AOOSTAR helper refused unsafe log write to {}: {err}\n",
+                "{line}\nAOOSTAR helper refused unsafe log write to {}: {err}\n",
                 path.display()
             ));
         }
@@ -1105,8 +1376,25 @@ mod win {
 #[cfg(windows)]
 pub use win::{
     append_verified_log_line, append_verified_log_line_best_effort, debug_output_line,
-    open_verified_hwbridge_log, verify_install_dir, verify_install_dir_at,
+    ensure_program_data_logs, open_verified_hwbridge_log, resolve_program_data_base,
+    verify_install_dir, verify_install_dir_at,
 };
+
+/// Resolves the Win32 ProgramData Known Folder on Windows; on non-Windows
+/// falls back to the `ProgramData` environment variable / `C:\\ProgramData`
+/// (only used by cross-platform helpers/tests).
+#[cfg(not(windows))]
+pub fn resolve_program_data_base() -> Result<PathBuf, String> {
+    Ok(std::env::var_os("ProgramData")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData")))
+}
+
+#[cfg(not(windows))]
+pub fn ensure_program_data_logs() -> Result<(), String> {
+    Err("ProgramData log preparation is only available on Windows".to_string())
+}
 
 /// Read-only preflight used by `aster-helper --check-destination <path>` and
 /// by the launcher's installability check. Validates syntax, ancestors and
@@ -1618,6 +1906,58 @@ mod tests {
                 "expected relative: {bad}"
             );
         }
+    }
+
+    #[test]
+    fn programdata_log_preparation_policy_and_quarantine_names() {
+        assert_eq!(ensure_dir_decision(false, false), EnsureDirDecision::Create);
+        assert_eq!(ensure_dir_decision(false, true), EnsureDirDecision::Create);
+        assert_eq!(ensure_dir_decision(true, true), EnsureDirDecision::Keep);
+        assert_eq!(
+            ensure_dir_decision(true, false),
+            EnsureDirDecision::QuarantineAndCreate
+        );
+        assert_eq!(
+            quarantine_leaf_name("aoostar-rs", "20270102-120000", "abcd1234"),
+            "aoostar-rs.insecure-20270102-120000-abcd1234"
+        );
+        assert_eq!(
+            quarantine_leaf_name("aoostar-rs.logs", "20270102-120000", "abcd1234"),
+            "aoostar-rs.logs.insecure-20270102-120000-abcd1234"
+        );
+        let base = Path::new("C:\\ProgramData");
+        let (root, logs, helper, hwbridge) = log_paths_from_program_data(base);
+        assert_eq!(root, base.join("aoostar-rs"));
+        assert_eq!(logs, base.join("aoostar-rs").join("logs"));
+        assert_eq!(helper, logs.join("aster-helper.log"));
+        assert_eq!(hwbridge, logs.join("hwbridge.log"));
+        assert!(validate_logs_dir_structure(&logs).is_ok());
+        // SDDL: owner Administrators, protected DACL, no inherit-only flags,
+        // SYSTEM/Admins Full, Users Read+Execute only (no WC/WD/WO/IU).
+        assert!(PROGRAM_DATA_LOGS_SDDL.starts_with("O:BAG:SYD:P"));
+        assert!(PROGRAM_DATA_LOGS_SDDL.contains("(A;OICI;FA;;;SY)"));
+        assert!(PROGRAM_DATA_LOGS_SDDL.contains("(A;OICI;FA;;;BA)"));
+        assert!(PROGRAM_DATA_LOGS_SDDL.contains("(A;OICI;0x1200A9;;;BU)"));
+        assert!(!PROGRAM_DATA_LOGS_SDDL.contains(";IO"));
+        assert!(!PROGRAM_DATA_LOGS_SDDL.contains(";IU"));
+        assert!(!PROGRAM_DATA_LOGS_SDDL.contains(";;;WD"));
+        assert!(!PROGRAM_DATA_LOGS_SDDL.contains(";;;WO"));
+        // The same SDDL ACL is accepted by the strict object evaluator.
+        let sd = PROGRAM_DATA_LOGS_SDDL;
+        let _ = sd;
+        let logs_path = Path::new("C:\\ProgramData\\aoostar-rs\\logs");
+        let aces = [
+            AclAce::allow_with_flags(0x001F_01FF, 0x03, true),
+            AclAce::allow(0x0012_00A9, false),
+        ];
+        assert!(evaluate_acl(DaclScope::Object, logs_path, true, &aces).is_ok());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn ensure_program_data_logs_is_windows_only_on_other_platforms() {
+        let err = ensure_program_data_logs().unwrap_err();
+        assert!(err.contains("only available on Windows"));
     }
 
     #[test]

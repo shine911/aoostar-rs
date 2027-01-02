@@ -137,6 +137,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `open_existing_named`.
 
 ### Fixed
+- P12 helper ProgramData logs hotfix: `aster-helper --install-service`
+  (elevated) and service startup now call `ensure_program_data_logs()` before
+  any log write/HwBridge spawn, using Win32 Known Folder
+  `FOLDERID_ProgramData` (not an env var): validates the ProgramData ancestor
+  chain, keeps safe existing `aoostar-rs`/`logs`, quarantines unsafe entries by
+  rename to `aoostar-rs.insecure-<timestamp>-<rand>` /
+  `aoostar-rs.logs.insecure-...` without following links or deleting, and
+  creates missing dirs atomically with `CreateDirectoryW` +
+  `PROGRAM_DATA_LOGS_SDDL` (owner Administrators; SYSTEM+Admins Full; Users
+  Read+Execute; protected DACL) then verifies. This fixes
+  `EnsureSensors(...)` failing when the zip was manually copied and the helper
+  was installed from the in-app UAC button without `install.ps1` creating
+  ProgramData logs; failures exit non-zero / fail service startup (debugger
+  output) and launcher `EnsureSensors` error logs hint to re-run `install.ps1`.
+  `install.ps1` keeps the same safe policy/idempotent behavior.
 - `memory_Temperature` now reports the average of the DIMM temperature sensors. It previously
   picked the highest memory "temperature", which is the SPD hub's fixed 85 °C critical-limit
   threshold, so the LCD always showed RAM at 85 °C.

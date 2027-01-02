@@ -285,15 +285,20 @@ QA is required before replacing A1.
 
 ## Implemented position (A2 backend)
 
-The A2 privilege split plus P11 hardening is now implemented: launcher/
+The A2 privilege split plus P11/P12 hardening is now implemented: launcher/
 `asterctl`/`aster-sysinfo` run `asInvoker`; the single LocalSystem
 `aster-helper` service owns HwBridge and fixed UART PnP recovery; state lives
 in `%LOCALAPPDATA%\aoostar-rs`; the install guard (`install_root_from_exe`,
 ancestor narrow mask/drive-root DELETE exception/inherit-only skipping,
 required config/LLM DLL) protects `--install-service` and service startup;
 `--check-destination` is the read-only preflight for installer/launcher;
-ProgramData logs use creation-time ACLs, quarantine-by-rename and runtime
-verified logging (fail closed, safe HwBridge handle); installer manifest
+ProgramData logs use creation-time ACLs and quarantine-by-rename in the
+installer, and `aster-helper --install-service`/service startup also call
+`ensure_program_data_logs()` (Known Folder `FOLDERID_ProgramData`,
+`CreateDirectoryW` + `PROGRAM_DATA_LOGS_SDDL`, keep/quarantine/create/verify)
+so manual copy/in-app helper installs work without `install.ps1`; runtime
+logging verifies dirs/files and uses a safe verified HwBridge handle/fails
+closed to debugger output; installer manifest
 `.aoostar-lcd-manifest.json` enables selective upgrade/uninstall without
 recursive folder deletion and destination recognition refuses unrelated
 folders. Pipe/global-shm DACLs and fixed-action protocol remain documented in

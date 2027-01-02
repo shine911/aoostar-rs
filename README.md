@@ -105,7 +105,7 @@ The header and Welcome splash use the bundled red/white AOOSTAR LCD logo.
   `aster-helper --check-destination` preflight: a portable extract under
   Downloads/Desktop reports `installable:false` with an untrusted-folder reason
   and refuses elevation instead of installing there.
-- **Safe installer and logs (P11)** — `install.ps1` preflights the destination
+- **Safe installer and logs (P11/P12)** — `install.ps1` preflights the destination
   and ancestor chain via `--check-destination` (no reparse points, trusted
   owner/DACL; default `C:\`/`C:\Program Files`/`C:\ProgramData` chains are
   accepted with inherit-only ACEs skipped and drive-root DELETE ignored), then
@@ -116,12 +116,15 @@ The header and Welcome splash use the bundled red/white AOOSTAR LCD logo.
   app) entries, leaving and reporting unknown files, and remove the root only
   when empty — never a recursive folder delete. `%ProgramData%\aoostar-rs`
   and `logs` are created with restrictive owner/DACL (SYSTEM + Administrators
-  Full, Users Read+Execute, owner Administrators) applied at creation time;
-  unsafe existing ProgramData paths are quarantined by rename to
-  `*.insecure-<timestamp>-<random>` (no in-place ACL fixes). The helper
-  verifies ProgramData/ancestors/log dirs/files before writes/rotation,
-  rejects reparse points/hardlinks/unsafe ACLs, fails closed to debugger output
-  if unsafe, and passes a verified handle to HwBridge. The downloaded
+  Full, Users Read+Execute, owner Administrators) applied at creation time by
+  both `install.ps1` and the helper itself (`--install-service` and service
+  startup call `ensure_program_data_logs()` using Known Folder
+  `FOLDERID_ProgramData`), so a manual copy + in-app **Install helper service**
+  works without `install.ps1`; unsafe existing ProgramData paths are
+  quarantined by rename to `*.insecure-<timestamp>-<random>` (no in-place ACL
+  fixes). The helper verifies ProgramData/ancestors/log dirs/files before
+  writes/rotation, rejects reparse points/hardlinks/unsafe ACLs, fails closed
+  to debugger output if unsafe, and passes a verified handle to HwBridge. The downloaded
   installer/zip is user-writable before elevation; **code signing (C) is
   deferred** and is the real distribution boundary — the guard and
   `--check-destination` are defense-in-depth against post-install hijacks.

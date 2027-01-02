@@ -347,6 +347,8 @@ fn install_service() -> Result<(), String> {
     guard::verify_install_dir()
         .map_err(|reason| format!("refusing to install helper service: {reason}"))?;
     require_elevated()?;
+    guard::ensure_program_data_logs()
+        .map_err(|reason| format!("cannot prepare helper ProgramData logs: {reason}"))?;
 
     let binary_path = format!("\"{}\"", exe.display());
     let name_w = wide_str(SERVICE_NAME);
@@ -1372,6 +1374,9 @@ unsafe fn serve_loop(stop_event: HANDLE, mark_running: impl FnOnce()) -> Result<
     let install_dir = crate::install_root_from_exe(&exe)?;
     guard::verify_install_dir()
         .map_err(|reason| format!("install directory guard refused service startup: {reason}"))?;
+    guard::ensure_program_data_logs().map_err(|reason| {
+        format!("ProgramData logs preparation failed at service startup: {reason}")
+    })?;
 
     let mapping = GlobalMapping::create()?;
     let mut runtime = HelperRuntime::new(install_dir, mapping);
@@ -1558,6 +1563,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut windows_sys::core
             set_service_status(status_handle, SERVICE_STOPPED, 0, 0, 0);
         },
         Err(err) => {
+            crate::guard::debug_output_line(&format!("aster-helper service failed: {err}"));
             log_line(&format!("service failed: {err}"));
             unsafe {
                 set_service_status(

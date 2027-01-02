@@ -313,13 +313,28 @@ pub fn install_root_from_exe(exe: &Path) -> Result<PathBuf, String> {
     Ok(root.to_path_buf())
 }
 
+/// ProgramData base directory. On Windows resolves the Win32 Known Folder
+/// (`FOLDERID_ProgramData`) instead of trusting a user-overridable env var
+/// (falling back to `C:\ProgramData` only if the API fails while building
+/// paths; `guard::ensure_program_data_logs()` fails closed on API errors).
+pub fn program_data_base() -> PathBuf {
+    #[cfg(windows)]
+    {
+        crate::guard::resolve_program_data_base()
+            .unwrap_or_else(|_| PathBuf::from(r"C:\ProgramData"))
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("ProgramData")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+    }
+}
+
 /// ProgramData logs directory (`%ProgramData%\aoostar-rs\logs`).
 pub fn program_data_logs_dir() -> PathBuf {
-    let base = std::env::var_os("ProgramData")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
-    base.join(PROGRAM_DATA_SUBDIR).join("logs")
+    program_data_base().join(PROGRAM_DATA_SUBDIR).join("logs")
 }
 
 /// Helper service log file (`%ProgramData%\aoostar-rs\logs\aster-helper.log`).

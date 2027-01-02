@@ -215,26 +215,44 @@ implemented model is:
   the extracted installer script/binary is user-writable before elevation; the
   real distribution boundary is a signed installer/code signing (C, deferred).
 - **ProgramData logs (safe creation + runtime verification)**:
-  `%ProgramData%\aoostar-rs` and `logs\` are checked with
-  `--check-destination`; if existing entries are unsafe/untrusted (wrong
-  owner/DACL, writable by non-admins, reparse point, wrong type) the installer
-  never fixes them in place: it renames the directory entry to
+  `%ProgramData%\aoostar-rs` and `logs\` are ensured by **both** the
+  installer and the helper: `aster-helper.exe --install-service` (elevated) and
+  service startup call `ensure_program_data_logs()` before any log write or
+  HwBridge spawn, so manual copies (`C:\Program Files\aoostar-rs` + in-app
+  **Install helper service**) and in-app UAC setup prepare the same protected
+  logs directory without requiring `install.ps1`. The helper resolves
+  `%ProgramData%` via Win32 Known Folder `FOLDERID_ProgramData`
+  (`SHGetKnownFolderPath`, not a user-overridable env var) and validates the
+  ProgramData ancestor chain (trusted owner, narrow hijack mask, inherit-only
+  skipped, no reparse). Existing `aoostar-rs`/`logs` entries that pass the
+  strict object check (trusted owner, full dangerous-mask safe, no reparse, no
+  unsafe tree entries for `logs`) are kept; missing/missing-parent entries are
+  created with `CreateDirectoryW` + `SECURITY_ATTRIBUTES`/SDDL
+  `O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200A9;;;BU)`
+  (`PROGRAM_DATA_LOGS_SDDL`: owner Administrators, SYSTEM + Administrators
+  Full, Users Read+Execute, protected DACL, no inherit-only grants) applied
+  atomically at creation, then verified by the guard; unsafe/wrong-type/
+  reparse entries are quarantined by rename to
   `aoostar-rs.insecure-<timestamp>-<rand>` (or `aoostar-rs.logs.insecure-...`
-  for just `logs`) — no recursive delete, no following links — and stops with a
-  clear error if the rename fails. Fresh directories are created with the
-  restrictive owner Administrators + DACL SYSTEM/Administrators Full, Users
-  Read+Execute applied **at creation time** (`Directory.CreateDirectory` with
-  a `DirectorySecurity`), then verified with `--check-destination`. Existing
-  safe directories are kept (tree reparse points rejected). `-Uninstall` leaves
-  ProgramData logs in place. The helper verifies ProgramData/ancestors, the
-  `aoostar-rs`/`logs` dirs and log files before every first write/reopen/
-  rotation (trusted owner, DACL no non-admin write/delete/ACL rights,
-  inherit-only skipped, no reparse points, safe log filenames); log files are
-  opened with `CREATE_NEW`/`FILE_FLAG_OPEN_REPARSE_POINT` and post-open handle
-  checks (no reparse, `nNumberOfLinks <= 1`, final path matches). If unsafe the
-  helper fails closed for file logging (Windows debugger output only, no
-  arbitrary write) and refuses to spawn HwBridge without a verified log handle.
-  Users can read/list ProgramData logs but cannot write/delete/change ACLs.
+  in ProgramData for just `logs`) — never in-place ACL fixes, recursive delete
+  or following links — and a rename failure returns an error (fail closed).
+  `--install-service` exits non-zero with clear stderr if preparation fails;
+  service startup fails safe (debugger output via `OutputDebugStringW` +
+  error exit). `install.ps1` has its own `Ensure-ProgramDataLogs` with the same
+  ACL policy (creation-time `DirectorySecurity`, `--check-destination`
+  verification, quarantine-by-rename); running either path first leaves the
+  other idempotently satisfied (no drift; `-Uninstall` leaves ProgramData logs).
+  The helper then verifies ProgramData/ancestors, the `aoostar-rs`/`logs` dirs
+  and log files before every first write/reopen/rotation (trusted owner, DACL
+  no non-admin write/delete/ACL rights, inherit-only skipped, no reparse
+  points, safe log filenames); log files are opened with
+  `CREATE_NEW`/`FILE_FLAG_OPEN_REPARSE_POINT` and post-open handle checks (no
+  reparse, `nNumberOfLinks <= 1`, final path matches). If verification still
+  fails the helper fails closed for file logging (Windows debugger output
+  only, no arbitrary write) and refuses to spawn HwBridge without a verified
+  log handle; normal startup after `ensure_program_data_logs()` passes so
+  `EnsureSensors`/HwBridge spawn succeed. Users can read/list ProgramData logs
+  but cannot write/delete/change ACLs.
 - **Helper IPC (`\\.\pipe\aoostar-helper`)**: message-mode named pipe with
   SDDL `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)` (SYSTEM/Administrators
   full, Interactive Users read+write; no WRITE_DAC/WRITE_OWNER). Each client
@@ -363,7 +381,8 @@ implemented model is:
    protected inheritance) or, if trusted root with unknown files remains, lock
    the root and inherit the ACL; set owner Administrators and verify owner +
    3-rule ACL on root and every manifest entry → ensure/lock ProgramData logs
-   (quarantine unsafe existing entries, creation-time ACL) → unless
+   (quarantine unsafe existing entries, creation-time ACL; helper
+   `--install-service` also runs the same safe preparation itself) → unless
    `-NoService` run `bin\aster-helper.exe --install-service` and verify running
    → launch via `explorer.exe "<path>"` (normal-user handoff, **no extra UAC**)
    unless `-NoLaunch`/already running. `-Uninstall` performs the same path/
@@ -593,18 +612,26 @@ Not run in WSL: verify on a real Windows 10/11 x64 machine:
       logs, removes known legacy app files, keeps unknown files; JSON/path
       traversal entries rejected; juncture/reparse entries skipped, never
       followed.
-- [ ] ProgramData logs safety: fresh install creates `%ProgramData%\aoostar-rs`
-      + `logs` with creation-time ACL (owner Administrators; SYSTEM/Admins
-      Full; Users Read+Execute, no write/delete/ACL); pre-existing unsafe
-      owner/DACL/writable/ReparsePath/junction/dir-as-file is quarantined via
-      rename to `aoostar-rs.insecure-...` / `aoostar-rs.logs.insecure-...`
-      (no in-place icacls/reset/recursive delete, quarantine failure stops)
-      and fresh dirs created; existing trusted/safe dirs kept; helper verifies
-      ProgramData/ancestors/log dirs/files before first write/reopen/rotation,
-      rejects reparse/hardlinks/unsafe owner/DACL, opens log files safely
-      (`CREATE_NEW`/`OPEN_REPARSE_POINT` + handle checks), fails closed to
-      debugger (no file write) and refuses HwBridge without verified log
-      handle; `-Uninstall` leaves ProgramData logs.
+- [ ] ProgramData logs safety: fresh install (and **manual copy** of the zip +
+      in-app **Install helper service**, without `install.ps1`) creates
+      `%ProgramData%\aoostar-rs` + `logs` via `--install-service`/
+      `ensure_program_data_logs()` with creation-time SDDL ACL (owner
+      Administrators; SYSTEM/Admins Full; Users Read+Execute; protected DACL;
+      no inherit-only); `EnsureSensors`/HwBridge spawn succeeds right after
+      manual-copy service install; service startup recreates missing dirs as
+      LocalSystem; existing safe dirs kept; unsafe existing
+      owner/DACL/writable/reparse/junction/dir-as-file or unsafe entries inside
+      `logs` are quarantined by rename to `aoostar-rs.insecure-...` /
+      `aoostar-rs.logs.insecure-...` without in-place icacls/reset/recursive
+      delete or following links (quarantine failure fails closed with clear
+      error; `--install-service` non-zero stderr; service startup debugger
+      output + failed start); `FOLDERID_ProgramData` Known Folder is used (not
+      an env var); helper verifies ProgramData/ancestors/log dirs/files before
+      first write/reopen/rotation, rejects reparse/hardlinks/unsafe owner/DACL,
+      opens log files safely (`CREATE_NEW`/`OPEN_REPARSE_POINT` + handle
+      checks), fails closed to debugger (no file write) and refuses HwBridge
+      without verified log handle; `install.ps1` path remains compatible/
+      idempotent with helper preparation; `-Uninstall` leaves ProgramData logs.
 - [ ] Launcher installable/UAC guard on real Windows: portable extract in
       Downloads/Desktop reports `installable:false` with untrusted-folder
       reason and onboarding/Logs show untrusted guidance (en/vi, no scroll);
