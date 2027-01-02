@@ -221,6 +221,10 @@ pub struct LauncherState {
     pub shutting_down: Arc<AtomicBool>,
     pub current_refresh: Arc<AtomicU16>,
     pub current_theme: Arc<AtomicU16>,
+    /// Desired HwBridge refresh interval shared with the helper reconcile
+    /// thread; updated whenever `set_refresh_time` succeeds.
+    #[cfg(windows)]
+    pub hwbridge_refresh: Arc<AtomicU16>,
     /// Set once the tray icon was built; when false, closing the window
     /// shuts down instead of hiding into a nonexistent tray.
     pub tray_available: AtomicBool,

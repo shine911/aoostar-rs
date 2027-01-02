@@ -283,13 +283,21 @@ implemented model is:
   but cannot write/delete/change ACLs.
 - **Helper IPC (`\\.\pipe\aoostar-helper`)**: message-mode named pipe with
   SDDL `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)` (SYSTEM/Administrators
-  full, Interactive Users read+write; no WRITE_DAC/WRITE_OWNER). Each client
-  is validated: interactive session (session 0 rejected), canonical executable
-  path must equal `<install>\aster-launcher.exe`; messages are bounded to 4096
-  bytes, JSON-encoded, rate-limited (60 requests / 10 s) and only fixed
-  actions are accepted: `ping`, `get_status`, `ensure_sensors {refresh_secs:
-  2|5|10|30}`, `stop_sensors`, `restart_uart`. No path, URL, command line or
-  other argument crosses the pipe. Protocol version is `1`.
+  full, Interactive Users read+write; no WRITE_DAC/WRITE_OWNER). The service
+  keeps a small pool (6) of concurrent pipe instances listening continuously
+  (the first instance uses `FILE_FLAG_FIRST_PIPE_INSTANCE` for anti-squatting;
+  additional instances omit that flag; each worker reuses its instance via
+  `DisconnectNamedPipe`/`ConnectNamedPipe`), so there is no missing-pipe gap
+  between sequential clients. Each client is validated on every connection:
+  interactive session (session 0 rejected), canonical executable path must
+  equal `<install>\aster-launcher.exe`; messages are bounded to 4096 bytes,
+  JSON-encoded, rate-limited (60 requests / 10 s) and only fixed actions are
+  accepted: `ping`, `get_status`, `ensure_sensors {refresh_secs: 2|5|10|30}`,
+  `stop_sensors`, `restart_uart`. No path, URL, command line or other argument
+  crosses the pipe. Protocol version is `1`. Normal client disconnects
+  (`ERROR_BROKEN_PIPE`/`ERROR_NO_DATA`) end a connection quietly (no error-log
+  flood); the launcher client also retries transient pipe-open failures
+  (`FILE_NOT_FOUND`/`PIPE_BUSY`) briefly within a bounded request budget.
 - **Helper shared memory**: the service creates
   `Global\AOOSTAR_HW_STATS_SC` (128 KiB, two-slot layout) before launching
   HwBridge with SDDL `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;IU)`
@@ -306,11 +314,16 @@ implemented model is:
   Logs tab lists the two supervised children and the helper/HwBridge state is
   exposed via `get_setup_status` (`SetupStatusDto`), not faked as a child.
   On startup (background thread) the launcher pings the helper and calls
-  `EnsureSensors(refresh)`; **Save changes** on refresh calls `EnsureSensors`
-  with the new interval; shutdown/Quit calls `StopSensors` (best effort, 1 s
-  timeout) so quitting is never blocked by a dead service. If the helper is
-  missing/stopped/outdated the launcher still runs in basic mode and logs
-  clear diagnostics (no admin prompt, no auto-install).
+  `EnsureSensors(refresh)`; the same background reconcile thread then checks
+  helper status every ~2 s and re-sends `EnsureSensors` (with 2 s → 30 s
+  exponential backoff and duplicate errors suppressed) if the helper becomes
+  reachable later, restarts without sensors requested, HwBridge is not
+  running, or the configured refresh changed; **Save changes** on refresh
+  calls `EnsureSensors` immediately with the new interval; shutdown/Quit calls
+  `StopSensors` (best effort, 1 s timeout) so quitting is never blocked by a
+  dead service. If the helper is missing/stopped/outdated the launcher still
+  runs in basic mode and logs clear diagnostics (no admin prompt, no
+  auto-install).
 - **Status/onboarding IPC commands** (available cross-platform; Linux returns
   `unsupported`/`not_applicable`): `get_setup_status` -> `SetupStatusDto`
   (`platform`, `helper_state`, `helper_available`, `helper_version`,
@@ -933,6 +946,18 @@ real system:
       appended with timestamps, capped/rotated at 512 KiB, never written
       through reparse points, and fallback to `%TEMP%` when LocalAppData is
       unavailable/unsafe.
+- [ ] P15 helper pipe hotfix (reinstall/update the helper first so the old
+      single-instance service binary is replaced): launcher startup log shows
+      `Ping ok` immediately followed by `EnsureSensors(...) ok` with no
+      `pipe not found` failure; `hwbridge\HwBridge.exe` appears as a LocalSystem
+      child in session 0 and hardware sensors eventually populate the LCD;
+      `aster-helper.log` shows no repeated `pipe: read failed ... pipe has been
+      ended (os error 109)` lines from normal client disconnects; killing the
+      helper service briefly and letting it restart (or starting it later)
+      recovers automatically via the ~2 s reconcile loop with at most one
+      throttled `service unavailable` log line and a later reconciled
+      `EnsureSensors` line, and no log flood while the helper is absent; quit
+      still stops HwBridge via `StopSensors`.
 - [ ] Unsigned boundary acknowledged: SmartScreen warning documented in
       README/docs; signed installer (C) and P11/P12 manual QA items remain
       outstanding as listed above.

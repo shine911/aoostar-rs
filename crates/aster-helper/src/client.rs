@@ -12,6 +12,15 @@
 use crate::{HelperAction, HelperRequest, HelperResponse, PROTOCOL_VERSION};
 use std::time::Duration;
 
+#[cfg(any(windows, test))]
+fn pipe_open_timeout_error(last_code: Option<i32>) -> String {
+    if last_code == Some(231) {
+        "helper pipe is busy (timed out waiting)".to_string()
+    } else {
+        "helper service is not running (pipe not found)".to_string()
+    }
+}
+
 /// Default timeout for quick status/ensure/stop requests.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Timeout for `EnsureSensors` (may spawn a process).
@@ -35,7 +44,7 @@ pub fn request_with_timeout(
     {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(imp::request_blocking(&request));
+            let _ = tx.send(imp::request_blocking(&request, timeout));
         });
         match rx.recv_timeout(timeout) {
             Ok(result) => result,
@@ -83,28 +92,34 @@ pub fn restart_uart() -> Result<HelperResponse, String> {
 #[cfg(windows)]
 mod imp {
     use super::*;
+    use crate::pipe_policy;
     use crate::{MAX_MESSAGE_BYTES, PIPE_NAME, decode_response, encode_request};
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_PIPE_BUSY, GENERIC_READ,
-        GENERIC_WRITE, INVALID_HANDLE_VALUE,
+        CloseHandle, ERROR_MORE_DATA, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, OPEN_EXISTING, ReadFile, WriteFile,
     };
-    use windows_sys::Win32::System::Pipes::{
-        PIPE_READMODE_MESSAGE, SetNamedPipeHandleState, WaitNamedPipeW,
-    };
+    use windows_sys::Win32::System::Pipes::{PIPE_READMODE_MESSAGE, SetNamedPipeHandleState};
 
     fn wide(value: &OsStr) -> Vec<u16> {
         value.encode_wide().chain(std::iter::once(0)).collect()
     }
 
-    fn open_pipe() -> Result<windows_sys::Win32::Foundation::HANDLE, String> {
+    fn open_pipe(timeout: Duration) -> Result<windows_sys::Win32::Foundation::HANDLE, String> {
         let pipe_w = wide(OsStr::new(PIPE_NAME));
-        let deadline = Instant::now() + Duration::from_millis(1200);
+        // Retry briefly for brief gaps between server pipe instances (and for
+        // all instances being busy), while staying inside the request timeout.
+        let budget_ms = pipe_policy::PIPE_OPEN_RETRY_BUDGET_MS.min(
+            timeout
+                .saturating_sub(Duration::from_millis(100))
+                .as_millis() as u64,
+        );
+        let deadline = Instant::now() + Duration::from_millis(budget_ms);
+        let mut attempt = 0u32;
         loop {
             // SAFETY: `pipe_w` is a valid NUL-terminated UTF-16 name; no
             // security attributes or template handle are needed.
@@ -123,31 +138,32 @@ mod imp {
                 return Ok(handle);
             }
             let err = std::io::Error::last_os_error();
-            match err.raw_os_error() {
-                Some(code) if code == ERROR_FILE_NOT_FOUND as i32 => {
-                    return Err("helper service is not running (pipe not found)".to_string());
+            let code = err.raw_os_error();
+            if pipe_policy::is_pipe_open_transient(code) {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err(pipe_open_timeout_error(code));
                 }
-                Some(code) if code == ERROR_PIPE_BUSY as i32 => {
-                    if Instant::now() >= deadline {
-                        return Err("helper pipe is busy (timed out waiting)".to_string());
-                    }
-                    let remaining = deadline
-                        .saturating_duration_since(Instant::now())
-                        .as_millis()
-                        .min(200) as u32;
-                    // SAFETY: valid pipe name; timeout in ms.
-                    unsafe {
-                        WaitNamedPipeW(pipe_w.as_ptr(), remaining.max(1));
-                    }
+                let delay = Duration::from_millis(pipe_policy::pipe_open_retry_delay_ms(attempt));
+                attempt = attempt.saturating_add(1);
+                let remaining = deadline.saturating_duration_since(now);
+                let sleep = delay.min(remaining);
+                if sleep.is_zero() {
+                    return Err(pipe_open_timeout_error(code));
                 }
-                _ => return Err(format!("cannot open helper pipe: {err}")),
+                std::thread::sleep(sleep);
+                continue;
             }
+            return Err(format!("cannot open helper pipe: {err}"));
         }
     }
 
-    pub(super) fn request_blocking(request: &HelperRequest) -> Result<HelperResponse, String> {
+    pub(super) fn request_blocking(
+        request: &HelperRequest,
+        timeout: Duration,
+    ) -> Result<HelperResponse, String> {
         let payload = encode_request(request)?;
-        let handle = open_pipe()?;
+        let handle = open_pipe(timeout)?;
 
         let result = (|| -> Result<HelperResponse, String> {
             let mode: u32 = PIPE_READMODE_MESSAGE;
@@ -243,6 +259,19 @@ mod tests {
         );
         assert_eq!(STOP_TIMEOUT, Duration::from_millis(1000));
         assert!(RESTART_UART_TIMEOUT > Duration::from_secs(3));
+    }
+
+    #[test]
+    fn pipe_open_timeout_messages_distinguish_missing_and_busy() {
+        assert!(
+            pipe_open_timeout_error(Some(2)).contains("pipe not found"),
+            "missing pipe message"
+        );
+        assert!(
+            pipe_open_timeout_error(Some(231)).contains("busy"),
+            "busy pipe message"
+        );
+        assert!(pipe_open_timeout_error(None).contains("pipe not found"));
     }
 
     #[cfg(not(windows))]

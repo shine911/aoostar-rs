@@ -73,6 +73,7 @@ use std::time::{Duration, Instant};
 pub mod client;
 pub mod guard;
 pub mod logging;
+pub mod pipe_policy;
 pub mod probe;
 
 #[cfg(windows)]

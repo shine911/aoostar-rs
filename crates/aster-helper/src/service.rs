@@ -21,6 +21,7 @@
 
 #![allow(unsafe_code)]
 
+use crate::pipe_policy;
 use crate::{
     HELPER_SHM_SDDL, HELPER_VERSION, HWBRIDGE_STALE_AFTER_MS, HelperAction, HelperResponse,
     HelperStatus, PIPE_NAME, PIPE_SDDL, PROTOCOL_VERSION, RateLimiter, SERVICE_DISPLAY_NAME,
@@ -36,12 +37,13 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_NO_DATA,
-    ERROR_PIPE_CONNECTED, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST,
-    ERROR_SERVICE_EXISTS, ERROR_SERVICE_EXISTS_AS_NON_PACKAGED_SERVICE, ERROR_SERVICE_NOT_ACTIVE,
+    CloseHandle, ERROR_IO_PENDING, ERROR_MORE_DATA, ERROR_PIPE_CONNECTED,
+    ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_EXISTS,
+    ERROR_SERVICE_EXISTS_AS_NON_PACKAGED_SERVICE, ERROR_SERVICE_NOT_ACTIVE,
     ERROR_SERVICE_SPECIFIC_ERROR, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
     WAIT_TIMEOUT,
 };
@@ -89,7 +91,6 @@ use windows_sys::Win32::System::Threading::{
 const PIPE_BUFFER_SIZE: u32 = 8192;
 const REQUEST_READ_TIMEOUT_MS: u32 = 5000;
 const RESPONSE_WRITE_TIMEOUT_MS: u32 = 5000;
-const CLIENT_CONNECT_TIMEOUT_MS: u32 = 1000;
 const SERVICE_START_TIMEOUT_MS: u32 = 10_000;
 const HWBRIDGE_RESTART_DELAY: Duration = Duration::from_secs(2);
 const HWBRIDGE_FAILURE_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -689,7 +690,6 @@ fn create_kill_on_close_job() -> Result<HANDLE, String> {
 }
 
 struct HelperRuntime {
-    install_dir: PathBuf,
     hwbridge_exe: PathBuf,
     hwbridge_dir: PathBuf,
     job: Option<HANDLE>,
@@ -703,8 +703,14 @@ struct HelperRuntime {
     hwbridge_log_path: PathBuf,
 }
 
+// SAFETY: every Win32 handle/pointer stored in HelperRuntime is a process-wide
+// kernel object used only while the owning `Mutex<HelperRuntime>` is held by
+// one thread; none of these values is tied to a creating thread. The shared
+// mapping view is read-only for this struct's lifetime.
+unsafe impl Send for HelperRuntime {}
+
 impl HelperRuntime {
-    fn new(install_dir: PathBuf, mapping: GlobalMapping) -> Self {
+    fn new(install_dir: &Path, mapping: GlobalMapping) -> Self {
         let hwbridge_dir = install_dir.join("hwbridge");
         let hwbridge_exe = hwbridge_dir.join("HwBridge.exe");
         let hwbridge_log_path = hwbridge_log_path();
@@ -720,7 +726,6 @@ impl HelperRuntime {
             }
         };
         Self {
-            install_dir,
             hwbridge_exe,
             hwbridge_dir,
             job,
@@ -915,27 +920,6 @@ impl HelperRuntime {
         self.log("EnsureSensors stopped by StopSensors");
     }
 
-    fn restart_uart(&mut self) -> Result<String, String> {
-        self.log("RestartUart requested");
-        match device::restart_uart(device::AOOSTAR_UART_VID, device::AOOSTAR_UART_PID) {
-            Ok(device::RestartMethod::Reset) => {
-                let message = "USB UART reset (CM_Reset_Device) succeeded".to_string();
-                self.log(&message);
-                Ok(message)
-            }
-            Ok(device::RestartMethod::RemoveRescan) => {
-                let message = "USB UART re-enumerated (remove + rescan) succeeded".to_string();
-                self.log(&message);
-                Ok(message)
-            }
-            Err(failure) => {
-                let message = format!("USB UART restart failed: {failure:?}");
-                self.log(&message);
-                Err(message)
-            }
-        }
-    }
-
     fn handle_action(&mut self, action: HelperAction) -> HelperResponse {
         match action {
             HelperAction::Ping | HelperAction::GetStatus => {
@@ -958,7 +942,7 @@ impl HelperRuntime {
                 let status = self.status();
                 HelperResponse::ok(status)
             }
-            HelperAction::RestartUart => match self.restart_uart() {
+            HelperAction::RestartUart => match restart_uart_action() {
                 Ok(_) => {
                     let status = self.status();
                     HelperResponse::ok(status)
@@ -970,6 +954,68 @@ impl HelperRuntime {
             },
         }
     }
+}
+
+/// Performs the fixed UART PnP recovery. This call sleeps for several seconds
+/// on Windows, so [`handle_action_shared`] runs it without holding the runtime
+/// mutex.
+fn restart_uart_action() -> Result<String, String> {
+    log_line("RestartUart requested");
+    match device::restart_uart(device::AOOSTAR_UART_VID, device::AOOSTAR_UART_PID) {
+        Ok(device::RestartMethod::Reset) => {
+            let message = "USB UART reset (CM_Reset_Device) succeeded".to_string();
+            log_line(&message);
+            Ok(message)
+        }
+        Ok(device::RestartMethod::RemoveRescan) => {
+            let message = "USB UART re-enumerated (remove + rescan) succeeded".to_string();
+            log_line(&message);
+            Ok(message)
+        }
+        Err(failure) => {
+            let message = format!("USB UART restart failed: {failure:?}");
+            log_line(&message);
+            Err(message)
+        }
+    }
+}
+
+/// Serializes access to shared service state without panicking on a poisoned
+/// mutex (the service must degrade rather than abort in that case).
+fn lock_runtime(runtime: &Arc<Mutex<HelperRuntime>>) -> MutexGuard<'_, HelperRuntime> {
+    runtime
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn lock_limiter(limiter: &Arc<Mutex<RateLimiter>>) -> MutexGuard<'_, RateLimiter> {
+    limiter
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Handles one validated protocol action with documented locking:
+/// - `RestartUart` sleeps for seconds during PnP remove+rescan and is executed
+///   without the runtime lock (the runtime lock is only taken afterwards to
+///   read status), so other clients, HwBridge supervision and stop handling
+///   stay responsive.
+/// - All other actions are short state transitions and run under the runtime
+///   lock.
+fn handle_action_shared(
+    runtime: &Arc<Mutex<HelperRuntime>>,
+    action: HelperAction,
+) -> HelperResponse {
+    if matches!(action, HelperAction::RestartUart) {
+        let result = restart_uart_action();
+        let mut guard = lock_runtime(runtime);
+        let status = guard.status();
+        return match result {
+            Ok(_) => HelperResponse::ok(status),
+            Err(err) => HelperResponse::error(err, Some(status)),
+        };
+    }
+    let mut guard = lock_runtime(runtime);
+    guard.handle_action(action)
 }
 
 impl Drop for HelperRuntime {
@@ -991,6 +1037,7 @@ impl Drop for HelperRuntime {
 enum WaitOutcome {
     Complete(u32),
     Stopped,
+    Disconnected,
     Timeout,
 }
 
@@ -1024,7 +1071,20 @@ unsafe fn wait_overlapped(
         // SAFETY: valid handle/overlapped/out pointer.
         let ok = unsafe { GetOverlappedResult(handle, ov, &mut transferred, 0) };
         if ok == 0 {
-            return Err(format!("overlapped I/O failed: {}", last_error()));
+            let err = last_error();
+            let code = err.raw_os_error();
+            if pipe_policy::is_pipe_disconnect(code) {
+                return Ok(WaitOutcome::Disconnected);
+            }
+            if pipe_policy::is_pipe_aborted(code) {
+                if !stop_event.is_null()
+                    && unsafe { WaitForSingleObject(stop_event, 0) } == WAIT_OBJECT_0
+                {
+                    return Ok(WaitOutcome::Stopped);
+                }
+                return Ok(WaitOutcome::Disconnected);
+            }
+            return Err(format!("overlapped I/O failed: {err}"));
         }
         return Ok(WaitOutcome::Complete(transferred));
     }
@@ -1034,11 +1094,26 @@ unsafe fn wait_overlapped(
     Err(format!("WaitForMultipleObjects failed: {}", last_error()))
 }
 
-fn io_error_is_disconnect(err: &std::io::Error) -> bool {
-    matches!(
-        err.raw_os_error(),
-        Some(code) if code == ERROR_BROKEN_PIPE as i32 || code == ERROR_NO_DATA as i32
-    )
+// SAFETY: `pipe` is a valid overlapped handle with a pending I/O operation
+// associated with `ov`. Waits for the cancellation to complete before
+// returning so the caller may safely drop/reuse the stack OVERLAPPED.
+unsafe fn cancel_overlapped_and_wait(pipe: HANDLE, ov: *mut OVERLAPPED) {
+    // SAFETY: valid pipe handle/overlapped.
+    unsafe {
+        CancelIoEx(pipe, ov);
+    }
+    let mut transferred = 0u32;
+    // SAFETY: valid handle/overlapped; bWait = 1 waits for completion.
+    unsafe {
+        GetOverlappedResult(pipe, ov, &mut transferred, 1);
+    }
+}
+
+enum ReadOutcome {
+    Message(Vec<u8>),
+    Disconnected,
+    Stopped,
+    Timeout,
 }
 
 // SAFETY: `pipe` is a valid overlapped named-pipe handle.
@@ -1046,7 +1121,7 @@ unsafe fn read_message(
     pipe: HANDLE,
     stop_event: HANDLE,
     timeout_ms: u32,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<ReadOutcome, String> {
     // SAFETY: zero-initialized C struct is valid.
     let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
     let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
@@ -1070,49 +1145,65 @@ unsafe fn read_message(
         read
     } else {
         let err = last_error();
-        match err.raw_os_error() {
-            Some(code) if code == ERROR_IO_PENDING as i32 => {
-                match unsafe { wait_overlapped(pipe, &mut ov, event, stop_event, timeout_ms) }? {
-                    WaitOutcome::Complete(n) => n,
-                    WaitOutcome::Stopped => {
-                        // SAFETY: cancel pending I/O and close event.
-                        unsafe {
-                            CancelIoEx(pipe, &ov);
-                            CloseHandle(event);
-                        }
-                        return Ok(None);
+        let code = err.raw_os_error();
+        if code == Some(ERROR_IO_PENDING as i32) {
+            match unsafe { wait_overlapped(pipe, &mut ov, event, stop_event, timeout_ms) } {
+                Ok(WaitOutcome::Complete(n)) => n,
+                Ok(WaitOutcome::Stopped) => {
+                    // SAFETY: cancel pending read and close event.
+                    unsafe {
+                        cancel_overlapped_and_wait(pipe, &mut ov);
+                        CloseHandle(event);
                     }
-                    WaitOutcome::Timeout => {
-                        // SAFETY: cancel pending I/O and close event.
-                        unsafe {
-                            CancelIoEx(pipe, &ov);
-                            CloseHandle(event);
-                        }
-                        return Err("timed out waiting for helper request".to_string());
+                    return Ok(ReadOutcome::Stopped);
+                }
+                Ok(WaitOutcome::Disconnected) => {
+                    // SAFETY: event owned here.
+                    unsafe {
+                        CloseHandle(event);
                     }
+                    return Ok(ReadOutcome::Disconnected);
+                }
+                Ok(WaitOutcome::Timeout) => {
+                    // SAFETY: cancel pending read and close event.
+                    unsafe {
+                        cancel_overlapped_and_wait(pipe, &mut ov);
+                        CloseHandle(event);
+                    }
+                    return Ok(ReadOutcome::Timeout);
+                }
+                Err(wait_err) => {
+                    // SAFETY: event owned here.
+                    unsafe {
+                        CloseHandle(event);
+                    }
+                    return Err(wait_err);
                 }
             }
-            Some(code) if code == ERROR_MORE_DATA as i32 => {
-                // SAFETY: event owned here.
-                unsafe {
-                    CloseHandle(event);
-                }
-                return Err("helper request message too large".to_string());
+        } else if code == Some(ERROR_MORE_DATA as i32) {
+            // SAFETY: event owned here.
+            unsafe {
+                CloseHandle(event);
             }
-            _ if io_error_is_disconnect(&err) => {
-                // SAFETY: event owned here.
-                unsafe {
-                    CloseHandle(event);
-                }
-                return Ok(None);
+            return Err("helper request message too large".to_string());
+        } else if pipe_policy::is_pipe_disconnect(code) {
+            // SAFETY: event owned here.
+            unsafe {
+                CloseHandle(event);
             }
-            _ => {
-                // SAFETY: event owned here.
-                unsafe {
-                    CloseHandle(event);
-                }
-                return Err(format!("pipe read failed: {err}"));
+            return Ok(ReadOutcome::Disconnected);
+        } else if pipe_policy::is_pipe_aborted(code) {
+            // SAFETY: event owned here.
+            unsafe {
+                CloseHandle(event);
             }
+            return Ok(ReadOutcome::Stopped);
+        } else {
+            // SAFETY: event owned here.
+            unsafe {
+                CloseHandle(event);
+            }
+            return Err(format!("pipe read failed: {err}"));
         }
     };
     // SAFETY: event owned here.
@@ -1120,9 +1211,15 @@ unsafe fn read_message(
         CloseHandle(event);
     }
     if bytes == 0 {
-        return Ok(None);
+        return Ok(ReadOutcome::Disconnected);
     }
-    Ok(Some(buffer[..bytes as usize].to_vec()))
+    Ok(ReadOutcome::Message(buffer[..bytes as usize].to_vec()))
+}
+
+enum WriteOutcome {
+    Written,
+    ClientGone,
+    Stopped,
 }
 
 // SAFETY: `pipe` is a valid overlapped named-pipe handle.
@@ -1131,7 +1228,7 @@ unsafe fn write_message(
     bytes: &[u8],
     stop_event: HANDLE,
     timeout_ms: u32,
-) -> Result<(), String> {
+) -> Result<WriteOutcome, String> {
     if bytes.is_empty() || bytes.len() > PIPE_BUFFER_SIZE as usize {
         return Err("helper response message has invalid size".to_string());
     }
@@ -1153,28 +1250,38 @@ unsafe fn write_message(
             &mut ov,
         )
     };
-    let result = if ok != 0 {
-        Ok(written)
+    let outcome = if ok != 0 {
+        Ok(WriteOutcome::Written)
     } else {
         let err = last_error();
-        if err.raw_os_error() == Some(ERROR_IO_PENDING as i32) {
-            match unsafe { wait_overlapped(pipe, &mut ov, event, stop_event, timeout_ms) }? {
-                WaitOutcome::Complete(n) => Ok(n),
-                WaitOutcome::Stopped => {
-                    // SAFETY: cancel pending I/O.
-                    unsafe {
-                        CancelIoEx(pipe, &ov);
-                    }
-                    Err("stopped while writing helper response".to_string())
+        let code = err.raw_os_error();
+        if code == Some(ERROR_IO_PENDING as i32) {
+            match unsafe { wait_overlapped(pipe, &mut ov, event, stop_event, timeout_ms) } {
+                Ok(WaitOutcome::Complete(n)) => {
+                    written = n;
+                    Ok(WriteOutcome::Written)
                 }
-                WaitOutcome::Timeout => {
-                    // SAFETY: cancel pending I/O.
+                Ok(WaitOutcome::Stopped) => {
+                    // SAFETY: cancel pending write.
                     unsafe {
-                        CancelIoEx(pipe, &ov);
+                        cancel_overlapped_and_wait(pipe, &mut ov);
+                    }
+                    Ok(WriteOutcome::Stopped)
+                }
+                Ok(WaitOutcome::Disconnected) => Ok(WriteOutcome::ClientGone),
+                Ok(WaitOutcome::Timeout) => {
+                    // SAFETY: cancel pending write.
+                    unsafe {
+                        cancel_overlapped_and_wait(pipe, &mut ov);
                     }
                     Err("timed out writing helper response".to_string())
                 }
+                Err(wait_err) => Err(wait_err),
             }
+        } else if pipe_policy::is_pipe_disconnect(code) {
+            Ok(WriteOutcome::ClientGone)
+        } else if pipe_policy::is_pipe_aborted(code) {
+            Ok(WriteOutcome::Stopped)
         } else {
             Err(format!("pipe write failed: {err}"))
         }
@@ -1183,14 +1290,14 @@ unsafe fn write_message(
     unsafe {
         CloseHandle(event);
     }
-    let written = result?;
-    if written as usize != bytes.len() {
+    let outcome = outcome?;
+    if matches!(outcome, WriteOutcome::Written) && written as usize != bytes.len() {
         return Err(format!(
             "short helper write: {written}/{} bytes",
             bytes.len()
         ));
     }
-    Ok(())
+    Ok(outcome)
 }
 
 // SAFETY: `pipe` is a valid named-pipe handle.
@@ -1254,15 +1361,62 @@ unsafe fn validate_client(pipe: HANDLE, install_dir: &Path) -> Result<(), String
     Ok(())
 }
 
+fn lock_runtime_log(runtime: &Arc<Mutex<HelperRuntime>>, message: &str) {
+    lock_runtime(runtime).log(message);
+}
+
+fn log_throttled_worker(
+    runtime: &Arc<Mutex<HelperRuntime>>,
+    last: &mut Option<(String, Instant)>,
+    message: String,
+) {
+    let now = Instant::now();
+    let should_log = match last {
+        Some((previous, at)) => {
+            previous != &message || now.saturating_duration_since(*at) >= Duration::from_secs(10)
+        }
+        None => true,
+    };
+    if should_log {
+        lock_runtime_log(runtime, &message);
+        *last = Some((message, now));
+    }
+}
+
 // SAFETY: `pipe` is a valid overlapped named-pipe handle.
+unsafe fn send_response(
+    pipe: HANDLE,
+    stop_event: HANDLE,
+    runtime: &Arc<Mutex<HelperRuntime>>,
+    response: &HelperResponse,
+) -> bool {
+    let data = match encode_response(response) {
+        Ok(data) => data,
+        Err(err) => {
+            lock_runtime_log(runtime, &format!("pipe: response encode failed: {err}"));
+            return false;
+        }
+    };
+    match unsafe { write_message(pipe, &data, stop_event, RESPONSE_WRITE_TIMEOUT_MS) } {
+        Ok(WriteOutcome::Written) => true,
+        Ok(WriteOutcome::ClientGone) | Ok(WriteOutcome::Stopped) => false,
+        Err(err) => {
+            lock_runtime_log(runtime, &format!("pipe: write failed: {err}"));
+            false
+        }
+    }
+}
+
+// SAFETY: `pipe` is a valid connected overlapped named-pipe handle.
 unsafe fn handle_client(
     pipe: HANDLE,
-    runtime: &mut HelperRuntime,
-    limiter: &mut RateLimiter,
+    install_dir: &Path,
+    runtime: &Arc<Mutex<HelperRuntime>>,
+    limiter: &Arc<Mutex<RateLimiter>>,
     stop_event: HANDLE,
 ) {
-    if let Err(err) = unsafe { validate_client(pipe, &runtime.install_dir) } {
-        runtime.log(&format!("pipe: rejected client: {err}"));
+    if let Err(err) = unsafe { validate_client(pipe, install_dir) } {
+        lock_runtime_log(runtime, &format!("pipe: rejected client: {err}"));
         return;
     }
     for _ in 0..32 {
@@ -1270,57 +1424,48 @@ unsafe fn handle_client(
             break;
         }
         let message = match unsafe { read_message(pipe, stop_event, REQUEST_READ_TIMEOUT_MS) } {
-            Ok(Some(bytes)) => bytes,
-            Ok(None) => break,
+            Ok(ReadOutcome::Message(bytes)) => bytes,
+            // Client disconnect (ERROR_BROKEN_PIPE/ERROR_NO_DATA/no data) and
+            // stop/timeout are normal connection endings, not errors.
+            Ok(ReadOutcome::Disconnected) | Ok(ReadOutcome::Stopped) | Ok(ReadOutcome::Timeout) => {
+                break;
+            }
             Err(err) => {
-                if !err.contains("timed out") {
-                    runtime.log(&format!("pipe: read failed: {err}"));
-                }
+                lock_runtime_log(runtime, &format!("pipe: read failed: {err}"));
                 break;
             }
         };
-        if !limiter.allow(Instant::now()) {
-            runtime.log("pipe: rate limit exceeded");
-            let response = HelperResponse::error("rate limit exceeded", Some(runtime.status()));
-            if let Ok(data) = encode_response(&response) {
-                let _ =
-                    unsafe { write_message(pipe, &data, stop_event, RESPONSE_WRITE_TIMEOUT_MS) };
-            }
+        let allowed = lock_limiter(limiter).allow(Instant::now());
+        if !allowed {
+            lock_runtime_log(runtime, "pipe: rate limit exceeded");
+            let status = lock_runtime(runtime).status();
+            let response = HelperResponse::error("rate limit exceeded", Some(status));
+            let _ = unsafe { send_response(pipe, stop_event, runtime, &response) };
             break;
         }
         let response = match decode_request(&message) {
             Ok(request) => match validate_request(&request) {
-                Ok(action) => runtime.handle_action(action),
+                Ok(action) => handle_action_shared(runtime, action),
                 Err(err) => {
-                    runtime.log(&format!("pipe: rejected request: {err}"));
-                    HelperResponse::error(err, Some(runtime.status()))
+                    lock_runtime_log(runtime, &format!("pipe: rejected request: {err}"));
+                    let status = lock_runtime(runtime).status();
+                    HelperResponse::error(err, Some(status))
                 }
             },
             Err(err) => {
-                runtime.log(&format!("pipe: bad request: {err}"));
-                HelperResponse::error(err, Some(runtime.status()))
+                lock_runtime_log(runtime, &format!("pipe: bad request: {err}"));
+                let status = lock_runtime(runtime).status();
+                HelperResponse::error(err, Some(status))
             }
         };
-        let data = match encode_response(&response) {
-            Ok(data) => data,
-            Err(err) => {
-                runtime.log(&format!("pipe: response encode failed: {err}"));
-                break;
-            }
-        };
-        if let Err(err) =
-            unsafe { write_message(pipe, &data, stop_event, RESPONSE_WRITE_TIMEOUT_MS) }
-        {
-            if !err.contains("stopped") {
-                runtime.log(&format!("pipe: write failed: {err}"));
-            }
+        if !unsafe { send_response(pipe, stop_event, runtime, &response) } {
             break;
         }
     }
 }
 
-// SAFETY: pipe name is a valid fixed constant.
-unsafe fn create_pipe_instance() -> Result<HANDLE, String> {
+// SAFETY: pipe name/SDDL are valid fixed constants.
+unsafe fn create_pipe_instance(first_instance: bool) -> Result<HANDLE, String> {
     let sddl_w = wide_str(PIPE_SDDL);
     let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
     let mut descriptor_size = 0u32;
@@ -1342,11 +1487,17 @@ unsafe fn create_pipe_instance() -> Result<HANDLE, String> {
         bInheritHandle: 0,
     };
     let name_w = wide_str(PIPE_NAME);
+    let mut flags = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+    if first_instance {
+        // Anti-squatting: only the first instance claims ownership of the
+        // name; additional concurrent instances must omit this flag.
+        flags |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+    }
     // SAFETY: valid name/SDDL pointers.
     let pipe = unsafe {
         CreateNamedPipeW(
             name_w.as_ptr(),
-            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            flags,
             PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
             PIPE_UNLIMITED_INSTANCES,
             PIPE_BUFFER_SIZE,
@@ -1368,7 +1519,235 @@ unsafe fn create_pipe_instance() -> Result<HANDLE, String> {
     Ok(pipe)
 }
 
+#[derive(Clone, Copy)]
+struct SendHandle(HANDLE);
+
+// SAFETY: Win32 HANDLE values are process-wide kernel object handles and may
+// be waited on/used from any thread; lifetimes are managed by serve_loop
+// (joins workers before closing the stop event) and each worker owns its pipe.
+unsafe impl Send for SendHandle {}
+
+struct OwnedPipeHandle(HANDLE);
+
+// SAFETY: pipe handle is process-wide and transferred to exactly one worker.
+unsafe impl Send for OwnedPipeHandle {}
+
+impl OwnedPipeHandle {
+    fn take(&mut self) -> Option<HANDLE> {
+        if self.0.is_null() || self.0 == INVALID_HANDLE_VALUE {
+            None
+        } else {
+            Some(std::mem::replace(&mut self.0, INVALID_HANDLE_VALUE))
+        }
+    }
+}
+
+impl Drop for OwnedPipeHandle {
+    fn drop(&mut self) {
+        if let Some(handle) = self.take() {
+            // SAFETY: handle owned by this wrapper.
+            unsafe {
+                CloseHandle(handle);
+            }
+        }
+    }
+}
+
+fn stop_requested(stop_event: HANDLE) -> bool {
+    !stop_event.is_null() && unsafe { WaitForSingleObject(stop_event, 0) } == WAIT_OBJECT_0
+}
+
+fn wait_for_stop(stop_event: HANDLE, duration: Duration) {
+    if stop_event.is_null() {
+        std::thread::sleep(duration);
+    } else {
+        let ms = u32::try_from(duration.as_millis()).unwrap_or(u32::MAX);
+        // SAFETY: stop_event is a valid event handle for the service lifetime.
+        unsafe {
+            WaitForSingleObject(stop_event, ms);
+        }
+    }
+}
+
+enum ConnectOutcome {
+    Connected,
+    ClientClosed,
+    Stopped,
+}
+
 // SAFETY: `pipe` is a valid overlapped named-pipe handle.
+unsafe fn connect_client(pipe: HANDLE, stop_event: HANDLE) -> Result<ConnectOutcome, String> {
+    // SAFETY: zero-initialized C struct is valid.
+    let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
+    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    if event.is_null() {
+        return Err(format!("CreateEventW failed: {}", last_error()));
+    }
+    ov.hEvent = event;
+    // SAFETY: valid pipe handle + overlapped struct.
+    let connect = unsafe { ConnectNamedPipe(pipe, &mut ov) };
+    let outcome = if connect != 0 {
+        Ok(ConnectOutcome::Connected)
+    } else {
+        let err = last_error();
+        let code = err.raw_os_error();
+        if code == Some(ERROR_PIPE_CONNECTED as i32) {
+            Ok(ConnectOutcome::Connected)
+        } else if code == Some(ERROR_IO_PENDING as i32) {
+            loop {
+                match unsafe {
+                    wait_overlapped(
+                        pipe,
+                        &mut ov,
+                        event,
+                        stop_event,
+                        pipe_policy::PIPE_CONNECT_POLL_MS,
+                    )
+                } {
+                    Ok(WaitOutcome::Complete(_)) => break Ok(ConnectOutcome::Connected),
+                    Ok(WaitOutcome::Stopped) => {
+                        // SAFETY: cancel pending connect before closing event.
+                        unsafe {
+                            cancel_overlapped_and_wait(pipe, &mut ov);
+                        }
+                        break Ok(ConnectOutcome::Stopped);
+                    }
+                    Ok(WaitOutcome::Disconnected) => break Ok(ConnectOutcome::ClientClosed),
+                    Ok(WaitOutcome::Timeout) => continue,
+                    Err(wait_err) => {
+                        // SAFETY: cancel pending connect on unexpected error.
+                        unsafe {
+                            cancel_overlapped_and_wait(pipe, &mut ov);
+                        }
+                        break Err(wait_err);
+                    }
+                }
+            }
+        } else if pipe_policy::is_pipe_disconnect(code) {
+            Ok(ConnectOutcome::ClientClosed)
+        } else if pipe_policy::is_pipe_aborted(code) {
+            Ok(ConnectOutcome::Stopped)
+        } else {
+            Err(format!("ConnectNamedPipe failed: {err}"))
+        }
+    };
+    // SAFETY: event owned here.
+    unsafe {
+        CloseHandle(event);
+    }
+    outcome
+}
+
+struct WorkerContext {
+    worker_index: usize,
+    install_dir: PathBuf,
+    runtime: Arc<Mutex<HelperRuntime>>,
+    limiter: Arc<Mutex<RateLimiter>>,
+    stop_event: SendHandle,
+}
+
+// SAFETY: `initial_pipe` is a valid overlapped named-pipe handle owned by this
+// worker (INVALID_HANDLE_VALUE/null when a fresh instance should be created).
+unsafe fn pipe_worker(initial_pipe: HANDLE, ctx: WorkerContext) {
+    let stop_event = ctx.stop_event.0;
+    let mut pipe = if initial_pipe.is_null() || initial_pipe == INVALID_HANDLE_VALUE {
+        INVALID_HANDLE_VALUE
+    } else {
+        initial_pipe
+    };
+    let mut last_connect_error: Option<(String, Instant)> = None;
+    let mut last_create_error: Option<(String, Instant)> = None;
+    loop {
+        if stop_requested(stop_event) {
+            break;
+        }
+        if pipe == INVALID_HANDLE_VALUE {
+            match unsafe { create_pipe_instance(false) } {
+                Ok(handle) => {
+                    pipe = handle;
+                    last_create_error = None;
+                }
+                Err(err) => {
+                    log_throttled_worker(
+                        &ctx.runtime,
+                        &mut last_create_error,
+                        format!("pipe[{}]: {err}", ctx.worker_index),
+                    );
+                    wait_for_stop(stop_event, Duration::from_millis(250));
+                    continue;
+                }
+            }
+        }
+        match unsafe { connect_client(pipe, stop_event) } {
+            Ok(ConnectOutcome::Connected) => {
+                unsafe {
+                    handle_client(
+                        pipe,
+                        &ctx.install_dir,
+                        &ctx.runtime,
+                        &ctx.limiter,
+                        stop_event,
+                    );
+                }
+                let disconnected = unsafe { DisconnectNamedPipe(pipe) };
+                if disconnected == 0 {
+                    let err = last_error();
+                    if !stop_requested(stop_event) {
+                        log_throttled_worker(
+                            &ctx.runtime,
+                            &mut last_connect_error,
+                            format!(
+                                "pipe[{}]: DisconnectNamedPipe failed: {err}",
+                                ctx.worker_index
+                            ),
+                        );
+                    }
+                    // SAFETY: recreating a clean instance for this worker.
+                    unsafe {
+                        CloseHandle(pipe);
+                    }
+                    pipe = INVALID_HANDLE_VALUE;
+                }
+            }
+            Ok(ConnectOutcome::ClientClosed) => {
+                // A client connected and vanished before sending a request;
+                // reset the instance quietly.
+                let disconnected = unsafe { DisconnectNamedPipe(pipe) };
+                if disconnected == 0 {
+                    // SAFETY: close/recreate instead of reusing a broken pipe.
+                    unsafe {
+                        CloseHandle(pipe);
+                    }
+                    pipe = INVALID_HANDLE_VALUE;
+                }
+            }
+            Ok(ConnectOutcome::Stopped) => break,
+            Err(err) => {
+                log_throttled_worker(
+                    &ctx.runtime,
+                    &mut last_connect_error,
+                    format!("pipe[{}]: {err}", ctx.worker_index),
+                );
+                // SAFETY: close and recreate the instance after a genuine I/O
+                // error.
+                unsafe {
+                    CloseHandle(pipe);
+                }
+                pipe = INVALID_HANDLE_VALUE;
+                wait_for_stop(stop_event, Duration::from_millis(250));
+            }
+        }
+    }
+    if pipe != INVALID_HANDLE_VALUE {
+        // SAFETY: handle owned by this worker.
+        unsafe {
+            CloseHandle(pipe);
+        }
+    }
+}
+
+// SAFETY: `stop_event` is a valid manual-reset event handle owned by the
+// service dispatcher for the duration of the service.
 unsafe fn serve_loop(stop_event: HANDLE, mark_running: impl FnOnce()) -> Result<(), String> {
     let exe = current_exe_path()?;
     let install_dir = crate::install_root_from_exe(&exe)?;
@@ -1379,103 +1758,99 @@ unsafe fn serve_loop(stop_event: HANDLE, mark_running: impl FnOnce()) -> Result<
     })?;
 
     let mapping = GlobalMapping::create()?;
-    let mut runtime = HelperRuntime::new(install_dir, mapping);
-    let mut limiter = RateLimiter::default();
-    runtime.log("service started (install dir verified, global shm ready)");
-    mark_running();
+    let runtime = HelperRuntime::new(&install_dir, mapping);
 
-    while unsafe { WaitForSingleObject(stop_event, 0) } != WAIT_OBJECT_0 {
-        let pipe = match unsafe { create_pipe_instance() } {
-            Ok(pipe) => pipe,
-            Err(err) => {
-                runtime.log(&format!("pipe: {err}"));
-                std::thread::sleep(Duration::from_secs(1));
-                continue;
-            }
-        };
-        // SAFETY: zero-initialized C struct.
-        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
-        let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
-        if event.is_null() {
-            runtime.log(&format!("CreateEventW failed: {}", last_error()));
-            // SAFETY: pipe handle owned here.
-            unsafe {
-                CloseHandle(pipe);
-            }
-            std::thread::sleep(Duration::from_secs(1));
-            continue;
+    // Anti-squatting: the first instance must be ours, otherwise fail startup.
+    let first_pipe = match unsafe { create_pipe_instance(true) } {
+        Ok(pipe) => pipe,
+        Err(err) => {
+            runtime.log(&format!("pipe: {err}"));
+            return Err(err);
         }
-        ov.hEvent = event;
-        // SAFETY: valid pipe handle + overlapped struct.
-        let connect = unsafe { ConnectNamedPipe(pipe, &mut ov) };
-        let mut connected = false;
-        let mut stop = false;
-        if connect != 0 {
-            connected = true;
-        } else {
-            let err = last_error();
-            match err.raw_os_error() {
-                Some(code) if code == ERROR_PIPE_CONNECTED as i32 => connected = true,
-                Some(code) if code == ERROR_IO_PENDING as i32 => {
-                    loop {
-                        match unsafe {
-                            wait_overlapped(
-                                pipe,
-                                &mut ov,
-                                event,
-                                stop_event,
-                                CLIENT_CONNECT_TIMEOUT_MS,
-                            )
-                        } {
-                            Ok(WaitOutcome::Complete(_)) => {
-                                connected = true;
-                                break;
-                            }
-                            Ok(WaitOutcome::Stopped) => {
-                                // SAFETY: cancel pending connect.
-                                unsafe {
-                                    CancelIoEx(pipe, &ov);
-                                }
-                                stop = true;
-                                break;
-                            }
-                            Ok(WaitOutcome::Timeout) => {
-                                runtime.supervise();
-                                continue;
-                            }
-                            Err(io_err) => {
-                                runtime.log(&format!("pipe: connect wait failed: {io_err}"));
-                                break;
-                            }
-                        }
+    };
+    let mut pipe_handles: Vec<HANDLE> = vec![first_pipe];
+    let mut additional_errors: Vec<String> = Vec::new();
+    for _ in 1..pipe_policy::PIPE_POOL_SIZE {
+        match unsafe { create_pipe_instance(false) } {
+            Ok(pipe) => pipe_handles.push(pipe),
+            Err(err) => additional_errors.push(err),
+        }
+    }
+    if !additional_errors.is_empty() {
+        runtime.log(&format!(
+            "pipe: {} additional instance(s) failed to create ({}); pool size is {}",
+            additional_errors.len(),
+            additional_errors.join("; "),
+            pipe_handles.len()
+        ));
+    }
+    let limiter = Arc::new(Mutex::new(RateLimiter::default()));
+    let runtime = Arc::new(Mutex::new(runtime));
+    let stop_handle = SendHandle(stop_event);
+    let mut workers = Vec::with_capacity(pipe_handles.len());
+    for (worker_index, pipe_handle) in pipe_handles.into_iter().enumerate() {
+        let ctx = WorkerContext {
+            worker_index,
+            install_dir: install_dir.clone(),
+            runtime: runtime.clone(),
+            limiter: limiter.clone(),
+            stop_event: stop_handle,
+        };
+        let mut owned = OwnedPipeHandle(pipe_handle);
+        match std::thread::Builder::new()
+            .name(format!("helper-pipe-{worker_index}"))
+            .spawn(move || {
+                if let Some(pipe) = owned.take() {
+                    // SAFETY: pipe handle ownership transferred to this worker.
+                    unsafe {
+                        pipe_worker(pipe, ctx);
                     }
                 }
-                _ => {
-                    runtime.log(&format!("ConnectNamedPipe failed: {err}"));
-                }
+            }) {
+            Ok(handle) => workers.push(handle),
+            Err(err) => {
+                lock_runtime_log(
+                    &runtime,
+                    &format!("pipe: worker {worker_index} thread spawn failed: {err}"),
+                );
             }
         }
-        // SAFETY: event owned here.
-        unsafe {
-            CloseHandle(event);
-        }
-        if connected {
-            unsafe {
-                handle_client(pipe, &mut runtime, &mut limiter, stop_event);
-                DisconnectNamedPipe(pipe);
-            }
-        }
-        // SAFETY: pipe handle owned here.
-        unsafe {
-            CloseHandle(pipe);
-        }
-        if stop {
+    }
+    if workers.is_empty() {
+        let mut guard = lock_runtime(&runtime);
+        guard.stop_hwbridge();
+        guard.log("service failed: no pipe worker threads started");
+        return Err("no helper pipe worker threads could be started".to_string());
+    }
+    // Locking discipline: `runtime` is only held for short state transitions
+    // (and never across RestartUart's multi-second PnP sleep); `stop_event`
+    // wakes worker waits and this supervisor loop immediately. Workers are
+    // joined before HwBridge is stopped so no worker can respawn it after
+    // stop_hwbridge().
+    lock_runtime_log(
+        &runtime,
+        &format!(
+            "service started (install dir verified, global shm ready, pipe_instances={})",
+            workers.len()
+        ),
+    );
+    mark_running();
+
+    while !stop_requested(stop_event) {
+        let result =
+            unsafe { WaitForSingleObject(stop_event, pipe_policy::PIPE_SUPERVISOR_POLL_MS) };
+        if result == WAIT_OBJECT_0 {
             break;
         }
-        runtime.supervise();
+        let mut guard = lock_runtime(&runtime);
+        guard.supervise();
     }
-    runtime.stop_hwbridge();
-    runtime.log("service stopped");
+    for worker in workers {
+        let _ = worker.join();
+    }
+    let mut guard = lock_runtime(&runtime);
+    guard.stop_hwbridge();
+    guard.log("service stopped");
     Ok(())
 }
 

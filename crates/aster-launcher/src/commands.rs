@@ -90,7 +90,12 @@ pub fn set_refresh_time(
     }
     log_ipc(state.inner(), &format!("refresh_time set to {secs}s"));
     #[cfg(windows)]
-    crate::helper_sync::ensure_sensors_on_refresh(secs, &state.log_path);
+    {
+        state
+            .hwbridge_refresh
+            .store(secs, std::sync::atomic::Ordering::SeqCst);
+        crate::helper_sync::ensure_sensors_on_refresh(secs, &state.log_path);
+    }
     let dto = build_state_dto(state.inner());
     let _ = app.emit(STATE_EVENT, &dto);
     Ok(dto)

@@ -5,7 +5,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod commands;
-#[cfg(windows)]
 mod helper_sync;
 mod setup;
 mod shutdown;
@@ -150,6 +149,8 @@ fn setup_supervisor(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     let current_theme = Arc::new(AtomicU16::new(cfg.theme.unwrap_or(0)));
     #[cfg(windows)]
     let initial_hwbridge_refresh = cfg.hwbridge_refresh_effective();
+    #[cfg(windows)]
+    let helper_hwbridge_refresh = Arc::new(AtomicU16::new(initial_hwbridge_refresh));
 
     let display = display::DisplayControl::new(
         cfg.display_mode_effective(),
@@ -163,6 +164,8 @@ fn setup_supervisor(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     job::init(&log_path);
 
     let quit = Arc::new(AtomicBool::new(false));
+    #[cfg(windows)]
+    let helper_quit = quit.clone();
     let suspended = Arc::new(AtomicBool::new(false));
     let shutting_down = Arc::new(AtomicBool::new(false));
 
@@ -222,11 +225,13 @@ fn setup_supervisor(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
         shutting_down,
         current_refresh,
         current_theme,
+        #[cfg(windows)]
+        hwbridge_refresh: helper_hwbridge_refresh.clone(),
         tray_available: AtomicBool::new(false),
     });
 
     #[cfg(windows)]
-    crate::helper_sync::startup_ensure(initial_hwbridge_refresh, &log_path);
+    crate::helper_sync::startup_ensure(helper_hwbridge_refresh, helper_quit, &log_path);
 
     #[cfg(target_os = "linux")]
     start_signal_handler(app.handle().clone(), log_path.clone());

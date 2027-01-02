@@ -176,6 +176,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `open_existing_named`.
 
 ### Fixed
+- P15 helper pipe hotfix: the `aoostar-helper` named-pipe server now keeps a
+  pool of 6 concurrent `\\.\pipe\aoostar-helper` instances listening
+  continuously (first instance with `FILE_FLAG_FIRST_PIPE_INSTANCE` and
+  startup failure if that fails; additional instances without that flag; each
+  worker reuses its instance via `DisconnectNamedPipe`/`ConnectNamedPipe`),
+  sharing `HelperRuntime`/`RateLimiter` behind mutexes with `RestartUart` run
+  without the runtime lock, HwBridge supervision in the main loop, prompt
+  stop-event cancellation and worker join before `stop_hwbridge`. Client
+  disconnects (`ERROR_BROKEN_PIPE`/`ERROR_NO_DATA`, os error 109) are now
+  normal quiet connection endings instead of logged read errors (no log
+  flood). The launcher client retries transient pipe-open failures
+  (`ERROR_FILE_NOT_FOUND`/`ERROR_PIPE_BUSY`) briefly within the request
+  timeout, and the launcher helper thread continuously reconciles status
+  every ~2 s with exponential backoff (2 s → 30 s) and duplicate-error
+  suppression so startup `EnsureSensors` failures or a helper service restart
+  recover HwBridge automatically without manual Save/refresh; pure retry
+  classification/pool/backoff/reconcile-decision helpers have unit tests.
 - P14 setup hotfix: `aster-setup.exe` payload extraction no longer assumes zip
   entries are ordered with explicit parent directories first. Explicit
   directory entries (such as `cfg/sensors/` in the build payload) are created
