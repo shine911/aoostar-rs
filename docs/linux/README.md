@@ -46,24 +46,35 @@ permissions.
 
 ## Tray and control window
 
+- **First run** shows the control window with a three-step onboarding flow
+  (Welcome animation → Quick tour → Ready; Windows-only Setup is skipped and
+  there are no helper-service/PawnIO references). Completion is persisted in
+  `$XDG_STATE_HOME/aoostar-rs/ui-state.json`
+  (`{"onboarding_version":1,"onboarding_completed":true}`); after that the
+  window starts hidden.
 - **Left-click the tray icon** shows/focuses the AOOSTAR LCD control window
-  (hidden at startup). A second launch of `aster-launcher` also focuses the
-  existing window via the Tauri single-instance D-Bus activation instead of
-  starting another supervisor.
+  (hidden at startup once onboarding is completed). A second launch of
+  `aster-launcher` also focuses the existing window via the Tauri
+  single-instance D-Bus activation instead of starting another supervisor.
+  Closing the window during onboarding hides it to the tray without losing
+  onboarding; reopening shows it again until completed.
 - **Right-click the tray icon** shows a menu with only **Quit**.
 - **Closing the window** hides it to the tray; the supervisor, heartbeat and
   child processes keep running. Tray Quit, the window's confirmed Quit button
   and SIGINT/SIGTERM all use the same shutdown path (blank the LCD, grace
   period, kill children, join watchers, exit).
 
-The fixed 920×660 control window has three tabs
+The fixed 920×660 control window shows the first-run onboarding when
+applicable and otherwise has three tabs
 ([screenshots](../../README.md#screenshots)): **Home** (four theme preview
 cards — selection is preview only until **Save** — refresh interval 2/5/10/30 s,
 display mode, and staged Save/Discard changes), **Logs** (child status tiles,
-**Open logs folder**, and an internally scrolling launcher log tail
+**Open logs folder**, a neutral **No helper service needed on this platform**
+note in Diagnostics, and an internally scrolling launcher log tail
 auto-refreshed while visible), and **About** (authors, license/source links,
-and a confirmed **Quit application** button). Changes are persisted to
-`launcher.toml` and applied by restarting the affected child as needed. “Follow
+**Replay welcome & tour** to reopen onboarding, and a confirmed **Quit
+application** button). Changes are persisted to `launcher.toml` and applied by
+restarting the affected child as needed. “Follow
 screen state” is only meaningful on Windows; on Linux selecting it is logged
 and applied as **On** (the previous tray did not offer Follow). If Plasma hides
 the tray icon, open the system tray settings and move AOOSTAR LCD to the
@@ -79,7 +90,9 @@ and is otherwise omitted without inventing a value.
 
 Per-user paths follow XDG (with safe fallbacks): configuration is in
 `$XDG_CONFIG_HOME/aoostar-rs/launcher.toml` (provisioned from
-`/usr/share/aoostar-rs/launcher.default.toml` on first run), logs in
+`/usr/share/aoostar-rs/launcher.default.toml` on first run), onboarding state
+in `$XDG_STATE_HOME/aoostar-rs/ui-state.json` (missing/corrupt state means
+onboarding not completed; parse errors are logged), logs in
 `$XDG_STATE_HOME/aoostar-rs/logs/`, and the heartbeat/display state, UART
 marker, and sensor directory in `$XDG_RUNTIME_DIR/aoostar-rs/`. `AOOSTAR_*_DIR`
 environment overrides are available for development and tests. The launcher

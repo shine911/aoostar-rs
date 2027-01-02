@@ -108,6 +108,12 @@ impl LauncherPaths {
     pub fn launcher_log(&self) -> PathBuf {
         self.logs.join("launcher.log")
     }
+    /// Per-user launcher UI state: `%LOCALAPPDATA%\aoostar-rs\ui-state.json`
+    /// on Windows, `$XDG_STATE_HOME/aoostar-rs/ui-state.json` on Linux.
+    /// On Windows `state` and `config` both point at the `aoostar-rs` root.
+    pub fn ui_state_file(&self) -> PathBuf {
+        self.state.join("ui-state.json")
+    }
     pub fn monitor_config(&self, name: &str) -> PathBuf {
         let p = PathBuf::from(name);
         if p.is_absolute() {
@@ -261,6 +267,10 @@ mod tests {
         assert_eq!(p.config, PathBuf::from("/tmp/custom-config"));
         assert_eq!(p.logs, PathBuf::from("/tmp/state/aoostar-rs/logs"));
         assert_eq!(p.runtime, PathBuf::from("/run/user/42/aoostar-rs"));
+        assert_eq!(
+            p.ui_state_file(),
+            PathBuf::from("/tmp/state/aoostar-rs/ui-state.json")
+        );
     }
     #[test]
     fn monitor_absolute_path_is_preserved() {
@@ -289,6 +299,7 @@ mod tests {
         assert_eq!(p.display_state, root.join("runtime").join("display.state"));
         assert_eq!(p.stuck_file, root.join("runtime").join("uart.stuck"));
         assert_eq!(p.sensors, root.join("runtime").join("sensors"));
+        assert_eq!(p.ui_state_file(), root.join("ui-state.json"));
         assert_eq!(p.assets_cfg(), install.join("cfg"));
         assert_eq!(p.fonts(), install.join("fonts"));
         assert_eq!(

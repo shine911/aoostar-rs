@@ -20,8 +20,9 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 ## Commands
 
 - Workspace: build the frontend first (`cd crates/aster-launcher/ui && npm ci && npm run check && npm run build`;
-  Node >=20; `ui/dist` is gitignored and embedded via Tauri `custom-protocol`), then `cargo build --release`;
-  tests: `cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo` (or `cargo test` across the workspace).
+  Node >=20; `npm run test:logic` runs pure onboarding/helper mapping tests on Node >=22.6; `ui/dist` is gitignored and
+  embedded via Tauri `custom-protocol`), then `cargo build --release`; tests: `cargo test -p aster-launcher-core -p aster-launcher
+  -p aster-sysinfo` (or `cargo test` across the workspace).
 - **From WSL (this dev environment):** host has NO C compiler (`cc` missing), no root, and cargo is not on
   PATH. Use `./build-from-wsl.sh [test|build|windows-check|windows-build]` — `test`/`build`/`windows-check`
   run in a Debian docker container (gcc + rustup `1.97`, `CARGO_TARGET_DIR=/tmp/target` so repo `target/`
@@ -45,17 +46,20 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
 ## Architecture
 
 - `crates/aster-launcher-core` — reusable launcher library (used by `aster-launcher` and the Tauri app):
-  config/TOML writes (`config.rs`), platform paths (`paths.rs`), display state/follow watcher (`display.rs`),
+  config/TOML writes (`config.rs`), platform paths incl. `ui_state_file()` (`paths.rs`), display state/follow watcher (`display.rs`),
   child supervision/restart backoff (`process.rs`), kill-on-close job/PDEATHSIG (`job.rs`), Windows power
   sleep/resume + UART re-enumeration (`power.rs`, `device.rs`), logging (`logging.rs`), and shared
   refresh/theme/display actions (`actions.rs`).
 - `crates/aster-launcher` — Tauri v2 app shell: tray icon with only Quit + left-click window show
   (`tray.rs`), managed supervisor state + snake_case `StateDto` IPC schema (`state.rs`), Tauri commands
-  (`commands.rs`; `open_link` fixed About-link allowlist + absolute opener paths; `get_setup_status`/
-  `install_helper_service` onboarding DTO/commands), idempotent shared shutdown (`shutdown.rs`), single-instance via
-  `tauri-plugin-single-instance` (`main.rs`), Svelte 5 + TypeScript + Vite frontend (`ui/`, P5; fixed 920x660
-  window with Home/Logs/About tabs, draft/save, version constant, external links, JSON i18n en/vi; see
-  `crates/aster-launcher/README.md`). The launcher is `asInvoker`; Windows installer `windows/install.ps1`
+  (`commands.rs`; `open_link` fixed About-link allowlist incl. `pawnio` + absolute opener paths; `get_setup_status`/
+  `install_helper_service` helper DTO/commands; `get_ui_state`/`complete_onboarding` for `ui-state.json`;
+  `ui_state.rs`), first-run window show vs hidden-to-tray (`main.rs`), idempotent shared shutdown (`shutdown.rs`),
+  single-instance via `tauri-plugin-single-instance`, Svelte 5 + TypeScript + Vite frontend (`ui/`, P5/A2-2; fixed
+  920x660 window with first-run onboarding Welcome/Setup/Quick tour/Ready, Home/Logs/About tabs, helper/PawnIO
+  status + replay, draft/save, version constant, external links, JSON i18n en/vi; see `crates/aster-launcher/README.md`).
+  Onboarding completion is persisted per user (`%LOCALAPPDATA%\aoostar-rs\ui-state.json` on Windows,
+  `$XDG_STATE_HOME/aoostar-rs/ui-state.json` on Linux). The launcher is `asInvoker`; Windows installer `windows/install.ps1`
   (included in `dist\`) installs the privilege-split helper service in `crates/aster-helper` (LocalSystem
   `aoostar-helper`: HwBridge `--shm-global` + fixed UART PnP, install guard, pipe protocol) and migrates A1
   Program Files state to LocalAppData. Design/status in `docs/windows/privilege-split.md`; docs in `docs/windows/README.md`.

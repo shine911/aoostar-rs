@@ -1,29 +1,37 @@
 # Windows privilege split (A2 design memo)
 
-Status: **implemented (A2 backend, P8)** — this memo remains the design
-baseline. Implemented pieces: `aster-launcher.exe` is `asInvoker` (manifest and
-build.rs updated); writable state moved to `%LOCALAPPDATA%\aoostar-rs`;
-`crates/aster-helper` (Rust `windows-sys` LocalSystem service `aoostar-helper`)
-owns HwBridge lifecycle and fixed UART PnP recovery; the pipe uses SDDL
-`PIPE_SDDL` with client session/executable validation and the fixed JSON
-protocol; `Global\AOOSTAR_HW_STATS_SC` is created with `HELPER_SHM_SDDL`
-(SYSTEM/Administrators full, Interactive Users read-only) and HwBridge writes it
-via `--shm-global` while `asterctl` opens it read-only; the A1 install guard
-moved to `crates/aster-helper/src/guard.rs` and checks `--install-service` and
-service startup; `install.ps1` now installs/updates/uninstalls the service
-(`-NoService`, `-NoLaunch`, `-Uninstall`) and migrates old A1 Program Files
-config/logs to LocalAppData; `windows/package-dist.ps1` ships
-`bin\aster-helper.exe` and `launcher.default.toml` with no mutable state.
+Status: **implemented (A2 backend P8 + A2-2 onboarding UI P9)** — this memo
+remains the design baseline. Implemented pieces: `aster-launcher.exe` is
+`asInvoker` (manifest and build.rs updated); writable state moved to
+`%LOCALAPPDATA%\aoostar-rs`; `crates/aster-helper` (Rust `windows-sys`
+LocalSystem service `aoostar-helper`) owns HwBridge lifecycle and fixed UART
+PnP recovery; the pipe uses SDDL `PIPE_SDDL` with client session/executable
+validation and the fixed JSON protocol; `Global\AOOSTAR_HW_STATS_SC` is
+created with `HELPER_SHM_SDDL` (SYSTEM/Administrators full, Interactive Users
+read-only) and HwBridge writes it via `--shm-global` while `asterctl` opens it
+read-only; the A1 install guard moved to `crates/aster-helper/src/guard.rs`
+and checks `--install-service` and service startup; `install.ps1` now
+installs/updates/uninstalls the service (`-NoService`, `-NoLaunch`,
+`-Uninstall`) and migrates old A1 Program Files config/logs to LocalAppData;
+`windows/package-dist.ps1` ships `bin\aster-helper.exe` and
+`launcher.default.toml` with no mutable state. The onboarding UI consumes
+`get_setup_status` + `install_helper_service` for the Windows Setup step,
+Logs Diagnostics helper card and Home banner, persists completion in
+`ui-state.json`, shows the window on first run (hidden-to-tray once completed),
+offers the fixed `pawnio` download link, and replays from About; Linux/macOS
+skips Setup and shows a 3-step flow.
 
 Deviations/remaining from this memo: installer migration also copies old A1
 `logs\` to LocalAppData (in addition to the launcher's own legacy
 `launcher.toml` fallback); helper/HwBridge logs live in
 `%ProgramData%\aoostar-rs\logs\`; the helper IPC/client live in the
 `aster-helper` crate (`src/lib.rs`, `client.rs`, `probe.rs`, `service.rs`);
-code signing/workflow hardening (C) is still deferred; the onboarding/animation
-UI (A2-2) is the next phase. PawnIO/LibreHardwareMonitor in session 0,
-shared-memory visibility and service install/update still require real
-Windows manual QA (see `docs/windows/README.md`).
+onboarding state is a small `ui-state.json` in the per-user state directory
+(`onboarding_version: 1`, `onboarding_completed`); code signing/workflow
+hardening (C) is still deferred. PawnIO/LibreHardwareMonitor in session 0,
+shared-memory visibility, service install/update and real Windows UAC flows
+from onboarding/Logs still require real Windows manual QA (see
+`docs/windows/README.md`).
 
 ## Problem statement (pre-A2 / A1 baseline)
 
@@ -277,5 +285,9 @@ A1) protects `--install-service` and service startup; pipe/global-shm DACLs and
 fixed-action protocol are documented in `docs/windows/README.md` and
 `crates/aster-launcher/README.md`. Hash pinning remains unnecessary as a
 boundary; a future C phase can add Authenticode signing and optional
-install-time hash verification as defense-in-depth. Onboarding UI (A2-2) will
-consume `get_setup_status`/`install_helper_service` and `SetupStatusDto`.
+install-time hash verification as defense-in-depth. The A2-2 onboarding UI is
+implemented as the consumer of `get_setup_status`/`install_helper_service` and
+`SetupStatusDto` (Welcome/Setup/Quick tour/Ready, persisted `ui-state.json`,
+PawnIO download link, Logs Diagnostics helper card, Home helper banner and
+About replay); real Windows runtime/UAC/session-0 verification remains manual
+QA.

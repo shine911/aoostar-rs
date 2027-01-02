@@ -11,6 +11,7 @@ mod setup;
 mod shutdown;
 mod state;
 mod tray;
+mod ui_state;
 #[cfg(windows)]
 mod webview2;
 
@@ -62,6 +63,8 @@ fn main() {
             commands::open_link,
             commands::get_setup_status,
             commands::install_helper_service,
+            commands::get_ui_state,
+            commands::complete_onboarding,
             commands::quit_app,
         ])
         .setup(|app| {
@@ -138,6 +141,8 @@ fn setup_supervisor(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     // the single-instance plugin has already claimed the instance lock).
     logging::rotate_if_larger(&log_path, logging::MAX_LOG_BYTES);
     layout.provision_config(&log_path);
+    let onboarding_completed =
+        crate::ui_state::load_ui_state(&layout.ui_state_file(), &log_path).onboarding_completed;
     let cfg = layout.load_config(&config_path, &log_path);
 
     let specs: Arc<Mutex<Vec<process::ChildSpec>>> = Arc::new(Mutex::new(layout.build_specs(&cfg)));
@@ -248,9 +253,17 @@ fn setup_supervisor(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     };
 
     if tray_ok {
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.hide();
-            logging::append_line(&log_path, "window: created hidden");
+        if onboarding_completed {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.hide();
+                logging::append_line(&log_path, "window: created hidden");
+            }
+        } else {
+            tray::show_main_window(app.handle());
+            logging::append_line(
+                &log_path,
+                "window: shown and focused for first-run onboarding",
+            );
         }
     } else if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();

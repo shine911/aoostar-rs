@@ -60,7 +60,7 @@ jobs:
 
       - name: Check and build frontend
         working-directory: crates/aster-launcher/ui
-        run: npm run check && npm run build
+        run: npm run check && npm run test:logic && npm run build
 
       - uses: auguwu/clippy-action@1.4.0
         with:
@@ -114,7 +114,7 @@ jobs:
 
       - name: Check and build frontend
         working-directory: crates/aster-launcher/ui
-        run: npm run check && npm run build
+        run: npm run check && npm run test:logic && npm run build
 
       - name: Check Windows target
         run: cargo check -p aster-launcher -p aster-helper --target x86_64-pc-windows-msvc
@@ -178,7 +178,7 @@ jobs:
 
       - name: Check and build frontend
         working-directory: crates/aster-launcher/ui
-        run: npm run check && npm run build
+        run: npm run check && npm run test:logic && npm run build
 
       - name: Install packaging tools
         run: cargo install cargo-deb cargo-generate-rpm --locked

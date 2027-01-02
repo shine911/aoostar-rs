@@ -15,7 +15,8 @@ export type LinkId =
   | 'upstream'
   | 'profile_shine911'
   | 'profile_zehnm'
-  | 'profile_modhack';
+  | 'profile_modhack'
+  | 'pawnio';
 
 export interface ThemeOption {
   index: number;
@@ -108,3 +109,11 @@ export interface SetupStatusDto {
   service_name: string | null;
   reasons: string[];
 }
+
+/** Mirrors `UiStateDto` from `crates/aster-launcher/src/ui_state.rs`. */
+export interface UiStateDto {
+  onboarding_version: number;
+  onboarding_completed: boolean;
+}
+
+export type OnboardingStep = 'welcome' | 'setup' | 'tour' | 'ready';

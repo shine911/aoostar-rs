@@ -11,7 +11,9 @@
   ~150 MB fixed-version runtime; install the shared Evergreen runtime once.
 - [PawnIO](https://pawnio.eu/) for CPU/GPU/motherboard temperatures and GPU
   load via `HwBridge.exe` (basic LCD control and system sensors work without
-  it).
+  it). Onboarding Setup and Logs → Diagnostics detect whether PawnIO is present
+  and offer a **Download PawnIO** link through the fixed `open_link("pawnio")`
+  allowlist entry.
 
 ## Build from source
 
@@ -136,12 +138,18 @@ implemented model is:
 | `hwbridge\HwBridge.exe` | child of `aoostar-helper` (LocalSystem) | PawnIO/LibreHardwareMonitor sensors into `Global\AOOSTAR_HW_STATS_SC` slot 0 |
 
 - **UAC** is required only to run `install.ps1` (install/update/uninstall or
-  explicit repair/`install_helper_service`), never to start the launcher.
+  explicit repair/`install_helper_service`), never to start the launcher. The
+  explicit helper install/repair button lives in onboarding Setup and
+  Logs → Diagnostics (and calls `install_helper_service`); opening the app or
+  completing/replaying onboarding never triggers UAC by itself.
 - **Install directory** (`C:\Program Files\AOOSTAR LCD` by default) is
   immutable and admin-only (owner Administrators, ACL SYSTEM + Administrators
   full control, Users read + execute). **User state** is per-user in
   `%LOCALAPPDATA%\aoostar-rs`:
   - `launcher.toml` — config (comment-preserving writes);
+  - `ui-state.json` — onboarding completion (`{"onboarding_version":1,
+    "onboarding_completed":true}`; missing/corrupt files are treated as not
+    completed and logged);
   - `logs\` — `launcher.log`, `aster-sysinfo.log`, `asterctl.log`;
   - `runtime\` — `display.state`, `uart.stuck`, `sensors\`.
   Program Files only keeps immutable assets/binaries and
@@ -213,11 +221,48 @@ implemented model is:
   `reasons`); `install_helper_service` (Windows only) runs the fixed installed
   `bin\aster-helper.exe --install-service` elevated via `ShellExecuteExW`
   verb `runas` (UAC cancel is reported clearly), waits for exit and polls the
-  refreshed status. See `crates/aster-launcher/README.md` for full JSON shapes
-  and helper-state semantics. PawnIO detection is best-effort: checks
-  `%SystemRoot%\System32\drivers\PawnIO.sys` and the
+  refreshed status; `get_ui_state` / `complete_onboarding` read and persist the
+  narrow `UiStateDto` (`{"onboarding_version":1,"onboarding_completed":bool}`)
+  with no path argument accepted from the webview. `open_link` accepts the
+  fixed `pawnio` id for `https://pawnio.eu/` in addition to the repository/
+  license/contributor links. See `crates/aster-launcher/README.md` for full
+  JSON shapes and helper-state semantics. PawnIO detection is best-effort:
+  checks `%SystemRoot%\System32\drivers\PawnIO.sys` and the
   `HKLM\SYSTEM\CurrentControlSet\Services\PawnIO[.sys]` service keys;
   `unknown` on unexpected registry errors, `not_applicable` off Windows.
+- **First-run onboarding and window behavior**: when `ui-state.json` is absent
+  or not completed, startup shows and focuses the control window after the
+  tray is created; once completed, startup keeps the existing hidden-to-tray
+  behavior. Closing the window during onboarding still hides to the tray and
+  reopening shows onboarding again until it is completed. On Windows onboarding
+  has four steps (Welcome → Setup → Quick tour → Ready) and Linux/macOS has
+  three (Setup skipped, no helper/PawnIO copy). The shared Welcome splash
+  animates ~1.4 s (logo pop, ripple rings, loading dots) and respects
+  `prefers-reduced-motion` (static, advances promptly); click or any key skips
+  it. Setup shows the two ready features (`asterctl`, `aster-sysinfo`), the
+  helper service chip derived from `SetupStatusDto`, a one-time UAC
+  **Install helper service** button (busy state, double-click guard, localized
+  UAC-cancel/error message, retry, **Skip for now**), and PawnIO
+  Detected/Not detected/Unknown callout (**Download PawnIO** via
+  `open_link("pawnio")`). When `installable` is false the install button is
+  disabled with `install.ps1` guidance while Skip stays available. Ready shows
+  honest live rows (LCD/sensors Active; helper Connected only when running with
+  `sensors_healthy`, otherwise Not installed/basic mode note; PawnIO subtle
+  status); **Open AOOSTAR LCD** persists `complete_onboarding` and opens Home.
+  Top-right **Skip setup** (Setup) / **Skip onboarding** (Tour) completes
+  onboarding immediately; footer **Skip tour** advances to Ready. **About →
+  Replay welcome & tour** reopens the flow in memory (completing again
+  persists). Setup status is polled every ~3 s while onboarding or Logs is
+  visible (paused when hidden).
+- **Logs Diagnostics helper card (Windows)**: shows the localized helper state
+  chip, helper version, HwBridge/sensor status, PawnIO status and
+  **Install helper service** (when not running and `installable`) or
+  **Re-check**, with inline localized errors and `install.ps1` guidance when
+  the helper binary is missing. Linux/macOS shows a neutral note that no helper
+  service is needed. After onboarding, Home shows a compact amber **Set up**
+  banner whenever the helper is not available on Windows; it hides once the
+  helper is running. All onboarding/Logs/About/Home layouts fit the fixed
+  920×660 window without page scroll in English/Vietnamese and dark/light.
 
 ## Installing with install.ps1
 
@@ -263,14 +308,23 @@ implemented model is:
 
 ## Control window, state and logs
 
-The fixed 920×660 control window has three tabs
-([screenshots](../../README.md#screenshots)): **Home** (theme cards with
+On first run the fixed 920×660 control window opens with onboarding
+([screenshots](../../README.md#screenshots)): Welcome → Setup → Quick tour →
+Ready on Windows (Welcome → Quick tour → Ready on Linux). Setup explains the
+ready LCD/sensor features, shows helper service status with a one-time UAC
+**Install helper service** button (or **Skip for now** / **Skip setup**) and
+PawnIO detection with a **Download PawnIO** link; Ready summarizes live status
+honestly (no fake Connected) and **Open AOOSTAR LCD** enters the main UI at
+Home. After onboarding the main UI has three tabs: **Home** (theme cards with
 preview thumbnails — Default, Cyberpunk, Interstellar, Cartoon; selecting is
-preview only until **Save** — refresh interval 2/5/10/30 s, display mode, and
-Save/Discard), **Logs** (supervised child status for `aster-sysinfo` /
-`asterctl`, **Open logs folder**, and the last 200 lines of `launcher.log`
-with auto-refresh while visible), and **About** (authors, license/source
-links, and a confirmed **Quit application** button).
+preview only until **Save** — refresh interval 2/5/10/30 s, display mode,
+Save/Discard, and on Windows a compact **Set up** helper banner while the
+service is unavailable), **Logs** (supervised child status for `aster-sysinfo`
+/ `asterctl`, **Open logs folder**, **Diagnostics → Helper service** card with
+status/version/HwBridge/sensors/PawnIO and Install/Re-check on Windows or a
+neutral no-helper note on Linux, and the last 200 lines of `launcher.log` with
+auto-refresh while visible), and **About** (authors, license/source links,
+**Replay welcome & tour**, and a confirmed **Quit application** button).
 **Save** applies only changed settings: it writes them back to
 `%LOCALAPPDATA%\aoostar-rs\launcher.toml` (comment-preserving) and restarts
 only the affected child (`aster-sysinfo` for refresh time, `asterctl` for
@@ -394,15 +448,21 @@ Recommended power settings (reduces the chance of a wedged USB port):
 - Service/help logs: `%ProgramData%\aoostar-rs\logs\aster-helper.log` and
   `hwbridge.log`; launcher logs:
   `%LOCALAPPDATA%\aoostar-rs\logs\launcher.log`.
-- Repair/reinstall the service with an elevated PowerShell:
+- Repair/reinstall the service from onboarding Setup (first run), Logs →
+  Diagnostics → **Install helper service** (one UAC prompt; busy/cancel/error
+  handled inline), or with an elevated PowerShell:
   `& 'C:\Program Files\AOOSTAR LCD\bin\aster-helper.exe' --install-service`
   or re-run `install.ps1`. Remove it with
   `& 'C:\Program Files\AOOSTAR LCD\bin\aster-helper.exe' --uninstall-service`
   or `install.ps1 -Uninstall`.
-- No HwBridge sensors? Check that PawnIO is installed (the status DTO reports
-  `pawnio_state: "detected" | "not_detected" | "unknown"`), the service is
-  running, and `hwbridge.log` shows sensor errors. Basic LCD/`aster-sysinfo`
-  mode works even without the helper service.
+- No HwBridge sensors? Check that PawnIO is installed (Setup and Logs report
+  `pawnio_state: "detected" | "not_detected" | "unknown"` and link to
+  <https://pawnio.eu/> via **Download PawnIO**), the service is running, and
+  `hwbridge.log` shows sensor errors. Basic LCD/`aster-sysinfo` mode works even
+  without the helper service; Home may show the **Set up** banner until the
+  helper is running. Use **Re-check** in Logs → Diagnostics after installing
+  PawnIO or repairing the service. Onboarding can be reopened from About →
+  **Replay welcome & tour**.
 - `helper_state: "outdated"` means the service is reachable but speaks a
   different protocol version; update with `install.ps1`.
 - If the launcher's `get_setup_status` says `installable: false`, the installed
@@ -461,5 +521,46 @@ Not run in WSL: verify on a real Windows 10/11 x64 machine:
       (no fake hwbridge child); HwBridge/helper state comes from
       `get_setup_status`; helper/HwBridge logs in ProgramData; About links
       still open default browser via absolute `explorer.exe`.
-- [ ] (A2-2 follow-up) Onboarding UI using `SetupStatusDto` +
-      `install_helper_service`, including PawnIO prompt/installation flows.
+- [ ] First-run onboarding: with no `%LOCALAPPDATA%\aoostar-rs\ui-state.json`
+      the window is shown and focused after tray creation (not hidden);
+      closing it hides to tray and reopening shows onboarding again until
+      completed; completing/skip persists
+      `{"onboarding_version":1,"onboarding_completed":true}` and subsequent
+      launches start hidden in the tray. Corrupt/missing UI state behaves as
+      not completed and logs the parse/read error.
+- [ ] Onboarding steps on Windows: Welcome splash (~1.4 s logo/ripple/dots;
+      click/any key skips; reduced motion shows static content and advances
+      promptly; timers cleaned up); step counter `Step n of 4` with Welcome/
+      Setup/Quick tour/Ready names; Back/Next navigation; top-right Skip setup
+      / Skip onboarding completes to Home; footer Skip for now / Skip tour
+      behavior; no page scroll in en/vi, dark/light.
+- [ ] Setup card: Ready rows for `asterctl`/`aster-sysinfo`; helper chip
+      reflects `not_installed`/`stopped`/`outdated`/`unavailable`/`error`/
+      `running`; **Install helper service** triggers exactly one UAC prompt,
+      shows busy state and disables double-clicks; UAC cancel shows a friendly
+      localized error and keeps Not installed with retry/Skip; success
+      refreshes to Installed · Running and changes the primary button to
+      Continue; `installable:false` disables Install with real guidance while
+      Skip stays available.
+- [ ] PawnIO states on Windows: `not_detected` shows amber callout + **Download
+      PawnIO** opening `https://pawnio.eu/`; `detected` shows subtle success;
+      `unknown` shows neutral note/link; never blocks completion. PawnIO
+      installed/not installed is detected in Setup and Logs; Ready shows a
+      subtle PawnIO note.
+- [ ] Ready summary honesty: active LCD/sensor rows; helper row Connected only
+      when running + `sensors_healthy`; skipped/not-installed shows basic-mode
+      status/note (never fake Connected); Linux/macOS hides helper row,
+      PawnIO, and Setup step (Step n of 3) with accurate no-helper copy.
+- [ ] Post-onboarding Home: compact amber helper banner appears only on
+      Windows when onboarding is complete and helper is unavailable (missing/
+      stopped/outdated/unreachable), **Set up** jumps to Logs → Diagnostics, and
+      it disappears once the helper is running; no page scroll in en/vi.
+- [ ] Logs → Diagnostics helper card on Windows: localized chip, version,
+      HwBridge/sensors state, PawnIO meta with download link when relevant,
+      Install helper service when applicable (UAC cancel/error inline,
+      success toast/state update), Re-check, missing-binary guidance, periodic
+      refresh (~3 s while visible, paused when hidden); Linux shows the neutral
+      no-helper note. Existing child tiles/log viewer/auto-refresh still work.
+- [ ] About → Replay welcome & tour reopens Welcome (in-memory), Back/Next/Skip
+      work, Open returns to Home and persists again; existing links/quit dialog
+      still work.

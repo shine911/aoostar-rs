@@ -44,6 +44,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `install_helper_service` (elevated fixed `bin\aster-helper.exe
   --install-service` via `ShellExecuteExW` `runas`, UAC cancel friendly error,
   bounded wait/poll; Windows only).
+- Onboarding UI (A2-2): one-time full-window flow on first run (persisted in
+  `ui-state.json`, `{"onboarding_version":1,"onboarding_completed":true}`;
+  Windows `%LOCALAPPDATA%\aoostar-rs`, Linux
+  `$XDG_STATE_HOME/aoostar-rs`) — shared Welcome splash (~1.4 s logo/ripple/
+  dots, click/any key to skip, `prefers-reduced-motion` supported), Windows
+  Setup (ready LCD/sensor rows, helper service status chip, one-time UAC
+  **Install helper service** with busy/cancel/error/Skip handling,
+  `installable:false` guidance, PawnIO Detected/Not detected/Unknown callout
+  with **Download PawnIO**), Quick tour (tray/Home/Logs+, Linux-specific
+  no-helper copy), honest Ready summary (Connected only when the helper is
+  running with healthy sensors) and **Open AOOSTAR LCD**. Top-right **Skip
+  setup**/**Skip onboarding** completes onboarding, footer **Skip for now**/
+  **Skip tour** advance, Back navigates, and **About → Replay welcome & tour**
+  reopens the flow (Linux/macOS use 3 steps and skip Setup). Logs → Diagnostics
+  gains a Windows helper card (localized chip, version, HwBridge/sensors,
+  PawnIO status/link, **Install helper service**/**Re-check**, inline
+  localized errors, ~3 s polling while visible) and a neutral no-helper note
+  on Linux/macOS; Home shows a compact amber **Set up** banner while the
+  Windows helper is unavailable. New commands `get_ui_state` /
+  `complete_onboarding` (`UiStateDto`); `open_link` allowlist gains `pawnio`
+  (`https://pawnio.eu/`, exact URL). New pure-logic frontend tests
+  (`npm run test:logic`) cover step lists and helper/PawnIO mappings.
 - Windows `windows\install.ps1` now installs/updates/uninstalls the immutable
   tree under `C:\Program Files\AOOSTAR LCD` (no mutable `launcher.toml`/logs
   there), locks owner/ACL via well-known SIDs and verifies every item, stops
@@ -55,7 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `logs`).
 - Windows privilege-split design/status memo updated at
   `docs/windows/privilege-split.md` (hash pinning vs LocalSystem helper
-  service; A2 backend implemented, code-signing C and onboarding UI A2-2 still
+  service; A2 backend and A2-2 onboarding UI implemented, code-signing C still
   pending).
 - Shared `aster-launcher-core` library crate containing config, child
   supervision, display, power/device, logging, path and launcher action logic;
@@ -74,6 +96,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only **Quit**; closing the window hides it to the tray. The old
   `tray-item` submenus for Refresh/Themes/Display are replaced by the control
   window.
+- First-run window behavior: startup shows and focuses the control window
+  while onboarding is not completed, then switches to the existing
+  hidden-to-tray startup once completed (Linux XDG state and Windows
+  LocalAppData both store `ui-state.json`; closing during onboarding still
+  hides to tray and reopening shows onboarding again).
+- Windows helper service can be installed or repaired explicitly from
+  onboarding Setup and Logs → Diagnostics (same fixed elevated
+  `bin\aster-helper.exe --install-service`, one UAC prompt, never on app
+  start) in addition to `install.ps1`; UAC cancel/errors are shown inline in
+  the localized UI. UI copy/key count grew to 209 keys with identical en/vi
+  sets; launcher previews, docs screenshots and README/docs were updated for
+  onboarding, helper/PawnIO status, Logs helper card, Home banner and replay.
 - Minimum Rust version is 1.92; building the launcher now also requires
   Node.js 20+ / npm for the frontend. Linux needs WebKitGTK 4.1 + GTK3
   (Debian 12+/Ubuntu 22.04+, Fedora 40+) and no longer needs
@@ -99,10 +133,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   threshold, so the LCD always showed RAM at 85 °C.
 
 ### Security
-- About links no longer expose an arbitrary `open_url(url)` command: `open_link(link)`
+- UI links no longer expose an arbitrary `open_url(url)` command: `open_link(link)`
   accepts only fixed IDs mapped to hardcoded repository/license/upstream/contributor
-  GitHub URLs (`repo`, `issues`, `releases`, `license_mit`, `license_apache`, `upstream`,
-  `profile_shine911`, `profile_zehnm`, `profile_modhack`); unknown IDs are rejected and
+  GitHub URLs and the PawnIO download page (`repo`, `issues`, `releases`, `license_mit`,
+  `license_apache`, `upstream`, `profile_shine911`, `profile_zehnm`, `profile_modhack`,
+  `pawnio` -> `https://pawnio.eu/`); unknown IDs are rejected and
   logged. The opener is resolved by absolute path: Windows uses
   `GetSystemWindowsDirectoryW() + explorer.exe` for both folders and approved URLs (shell
   handoff instead of `ShellExecuteW` from the elevated process); Linux/macOS use absolute

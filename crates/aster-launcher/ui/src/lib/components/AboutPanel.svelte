@@ -8,9 +8,11 @@
   let {
     onRequestQuit,
     onOpenLink,
+    onReplayOnboarding,
   }: {
     onRequestQuit: () => void;
     onOpenLink: (link: LinkId) => void;
+    onReplayOnboarding: () => void;
   } = $props();
 
   // Display-only hrefs for the anchors; clicks send the fixed link ID to the
@@ -25,6 +27,7 @@
     profile_shine911: 'https://github.com/shine911',
     profile_zehnm: 'https://github.com/zehnm',
     profile_modhack: 'https://github.com/modhack',
+    pawnio: 'https://pawnio.eu/',
   };
 
   const PEOPLE = [
@@ -214,12 +217,26 @@
 
   <div class="about-footer">
     <span class="quit-note">{$t('about.quitNote')}</span>
-    <button id="open-quit-dialog" type="button" class="btn danger" onclick={onRequestQuit}>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M12 3v9" />
-        <path d="M6.3 6.8a8 8 0 1 0 11.4 0" />
-      </svg>
-      {$t('about.quit')}
-    </button>
+    <div class="about-actions">
+      <button
+        id="replay-onboarding"
+        type="button"
+        class="btn ghost"
+        onclick={onReplayOnboarding}
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 3-6.7" />
+          <path d="M3 4v5h5" />
+        </svg>
+        {$t('about.replay')}
+      </button>
+      <button id="open-quit-dialog" type="button" class="btn danger" onclick={onRequestQuit}>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3v9" />
+          <path d="M6.3 6.8a8 8 0 1 0 11.4 0" />
+        </svg>
+        {$t('about.quit')}
+      </button>
+    </div>
   </div>
 </div>

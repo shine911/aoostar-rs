@@ -13,37 +13,70 @@ Tauri v2 + Svelte 5 desktop launcher for Windows and Linux.
 
 ## Screenshots
 
-The launcher uses a fixed 920×660 control window with three tabs and follows
-the system dark/light theme.
+The launcher uses a fixed 920×660 control window, follows the system
+dark/light theme, and guides first-time users through a one-time welcome flow.
+Windows shows four steps (Welcome → Setup → Quick tour → Ready); Linux/macOS
+skips Setup and shows three. The welcome animation and Quick tour are shared.
+
+**First-run onboarding (Windows flow shown; Setup is skipped on Linux/macOS)**
+
+| Welcome | Setup (Windows) |
+| :---: | :---: |
+| ![Onboarding welcome splash with the AOOSTAR LCD logo, title and tagline](docs/img/launcher-onboarding-welcome.png) | ![Onboarding Setup step showing ready features, optional helper service and a PawnIO warning](docs/img/launcher-onboarding-setup.png) |
+| **Welcome** — ~1.4 s logo/ripple animation, reduced-motion aware; click or press any key to skip. | **Setup** — ready-to-use features, helper service chip and one-time UAC **Install helper service**, and PawnIO detection with a **Download PawnIO** link. |
+| **Quick tour** | **Ready** |
+| ![Onboarding Quick tour with three cards explaining tray, Home and Logs](docs/img/launcher-onboarding-tour.png) | ![Onboarding Ready summary showing active LCD and sensor rows and connected helper service](docs/img/launcher-onboarding-ready.png) |
+| **Quick tour** — tray behavior, Home preview→Save and Logs/helper diagnostics; replayable from About. | **Ready** — live honest status summary (helper/PawnIO are never faked) and **Open AOOSTAR LCD**. |
+
+**Control window**
 
 | Home (dark) | Logs |
 | :---: | :---: |
-| ![AOOSTAR LCD launcher Home tab in dark mode](docs/img/launcher-home-dark.png) | ![AOOSTAR LCD launcher Logs tab showing child status and the launcher log](docs/img/launcher-logs.png) |
-| **Home** — four theme previews, refresh interval, display mode, and staged **Save changes** / **Discard changes**. | **Logs** — child process health, **Open logs folder**, and an auto-refreshing launcher log tail. |
+| ![AOOSTAR LCD launcher Home tab in dark mode](docs/img/launcher-home-dark.png) | ![AOOSTAR LCD launcher Logs tab showing child status, helper service card, PawnIO status and the launcher log](docs/img/launcher-logs.png) |
+| **Home** — four theme previews, refresh interval, display mode, and staged **Save changes** / **Discard changes**. On Windows a compact banner appears while the helper service is missing ([example](docs/img/launcher-home-helper-banner.png)). | **Logs** — child process health, helper service diagnostics (status/version, HwBridge/sensors, PawnIO, **Install helper service**/**Re-check**; Linux shows a neutral no-helper note), **Open logs folder**, and an auto-refreshing launcher log tail. |
 | **About** | **Home (light)** |
-| ![AOOSTAR LCD launcher About tab with authors, license and source links](docs/img/launcher-about.png) | ![AOOSTAR LCD launcher Home tab in light mode](docs/img/launcher-home-light.png) |
-| **About** — authors and contributors, MIT OR Apache-2.0 license, source links, and confirmed **Quit application**. | The same **Home** tab in light mode; the palette follows the system preference. |
+| ![AOOSTAR LCD launcher About tab with authors, license and source links plus Replay welcome & tour](docs/img/launcher-about.png) | ![AOOSTAR LCD launcher Home tab in light mode](docs/img/launcher-home-light.png) |
+| **About** — authors and contributors, MIT OR Apache-2.0 license, source links, **Replay welcome & tour**, and confirmed **Quit application**. | The same **Home** tab in light mode; the palette follows the system preference. |
 
 ## Features
 
 **Launcher and supervisor**
 
-- **Tray-resident single-instance launcher** — starts hidden in the system
-  tray; left-click shows/focuses the control window, the right-click tray menu
-  contains only **Quit**, and closing the window hides it to the tray. A second
-  launch focuses the running window instead of starting another supervisor.
-- **Background supervisor** — runs `asterctl`, `aster-sysinfo` and (on Windows)
-  `HwBridge.exe` (`hwbridge`), restarts failed children, and handles Windows
-  sleep/resume UART re-enumeration. Quit blanks the LCD before stopping the
-  child processes.
+- **Tray-resident single-instance launcher** — on first run the control window
+  is shown with the onboarding flow; once onboarding is complete it starts
+  hidden in the system tray. Left-click shows/focuses the window, the
+  right-click tray menu contains only **Quit**, and closing the window hides it
+  to the tray. A second launch focuses the running window instead of starting
+  another supervisor.
+- **Background supervisor** — runs `asterctl` and `aster-sysinfo` as the normal
+  user, restarts failed children, and handles Windows sleep/resume UART
+  re-enumeration via the helper service. On Windows, `HwBridge.exe` (hardware
+  sensors via PawnIO) and UART PnP recovery are owned by the optional
+  LocalSystem `aoostar-helper` service. Quit blanks the LCD before stopping the
+  launcher's child processes.
+- **First-run onboarding** — persisted in `ui-state.json`
+  (`%LOCALAPPDATA%\aoostar-rs\ui-state.json` on Windows,
+  `$XDG_STATE_HOME/aoostar-rs/ui-state.json` on Linux;
+  `{"onboarding_version":1,"onboarding_completed":true}`). Missing/corrupt state
+  is treated as not completed and logged. The flow is a full-window Welcome
+  animation → optional Windows Setup → Quick tour → Ready summary. Welcome and
+  Quick tour run on every platform and respect `prefers-reduced-motion`; the
+  Windows-only Setup step shows the two ready-to-use features plus the optional
+  helper service (**Install helper service** triggers one UAC prompt, UAC
+  cancel/errors are shown inline, and **Skip for now** stays available), a
+  PawnIO callout (**Detected** / **Not detected** with a fixed **Download
+  PawnIO** link / unknown), and clear status guidance when the helper binary is
+  not installable. Ready summarizes live status honestly (never shows
+  Connected if skipped). Top-right skip on Setup/Tour completes onboarding and
+  opens Home; it can be replayed anytime from **About → Replay welcome & tour**.
 
 **Control window (fixed 920×660, not resizable)**
 
 | Tab | What it does |
 | --- | --- |
-| **Home** | Four theme preview cards (Default, Cyberpunk, Interstellar, Cartoon; preview only until saved), refresh interval (2/5/10/30 s), and display mode (On / Off / Follow screen state; Linux applies Follow as On). Changes are staged and persisted to `launcher.toml` by **Save changes**; **Discard changes** reverts the draft. |
-| **Logs** | Tiles for each supervised child (`Running` / `Unhealthy`), **Open logs folder**, and the launcher log tail (last 200 lines) with manual **Refresh** plus auto-refresh every 4 s while the window is visible. The log viewer scrolls internally and follows the newest entries. |
-| **About** | Authors and contributors (zehnm, shine911, Modhack) with bundled GitHub avatars, dual license **MIT OR Apache-2.0**, links to the repository, issues, releases and license files (opened in the default browser), and **Quit application** with confirmation. |
+| **Home** | Four theme preview cards (Default, Cyberpunk, Interstellar, Cartoon; preview only until saved), refresh interval (2/5/10/30 s), and display mode (On / Off / Follow screen state; Linux applies Follow as On). Changes are staged and persisted to `launcher.toml` by **Save changes**; **Discard changes** reverts the draft. On Windows, after onboarding, a compact non-blocking amber banner appears while the helper service is unavailable (missing/stopped/outdated/unreachable), with **Set up** jumping to Logs → Diagnostics; it hides once the helper is running. |
+| **Logs** | Tiles for each supervised child (`Running` / `Unhealthy`), **Open logs folder**, and the launcher log tail (last 200 lines) with manual **Refresh** plus auto-refresh every 4 s while the window is visible. The log viewer scrolls internally and follows the newest entries. On Windows, **Diagnostics** also includes a compact **Helper service** card: localized state chip, version, helper availability/HwBridge/sensor status, PawnIO status (**Download PawnIO** link when missing/unknown), **Install helper service** when the helper is not running and `installable` (one UAC prompt, busy/inline error handling), and **Re-check**. Setup status refreshes every 3 s while Logs is visible (and after actions); failures show inline without blocking the tab. On Linux/macOS Logs shows a neutral **No helper service needed on this platform** note. |
+| **About** | Authors and contributors (zehnm, shine911, Modhack) with bundled GitHub avatars, dual license **MIT OR Apache-2.0**, links to the repository, issues, releases and license files (opened in the default browser), **Replay welcome & tour** (reopens onboarding from Welcome), and **Quit application** with confirmation. |
 
 **Header, theme and language**
 
@@ -59,13 +92,19 @@ the system dark/light theme.
   `aster-launcher.exe`, `asterctl.exe` and `aster-sysinfo.exe` run as the
   logged-in user (**no UAC at launch**); a LocalSystem helper service
   (`aoostar-helper`) owns the privileged `HwBridge.exe` (CPU/GPU/motherboard
-  sensors via PawnIO) and USB UART recovery. Writable state lives in
-  `%LOCALAPPDATA%\aoostar-rs`, and the WebView2 Evergreen runtime is
-  required.
+  sensors via PawnIO) and USB UART recovery. The installer installs the helper
+  service; it can also be installed or repaired explicitly from onboarding
+  Setup or Logs → Diagnostics (one UAC prompt per install/repair, never when
+  just opening the app). Writable state lives in `%LOCALAPPDATA%\aoostar-rs`,
+  and the WebView2 Evergreen runtime is required. Setup/Logs report PawnIO
+  detection (`%SystemRoot%\System32\drivers\PawnIO.sys` / service key) and
+  link to <https://pawnio.eu/>.
 - **Linux** — KDE Plasma 5/6 tray application for X11 and Wayland (requires
   WebKitGTK 4.1 and GTK3) that runs as the desktop user, using a udev
   `uaccess` rule for the LCD UART; no root daemon or autostart service is
-  installed.
+  installed. The first-run welcome animation, three-step onboarding (Setup is
+  skipped) and Quick tour are shared with Windows; Setup/Logs carry no helper
+  or PawnIO references.
 - **Hardware** — the LCD protocol is reverse engineered (see the warning
   above); a failed display update may require a power cycle.
 
@@ -84,11 +123,18 @@ service.
 
 ## Using the launcher
 
-- **Show or hide the window** — the window starts hidden; left-click the tray
-  icon to show or focus it. Closing the window hides it to the tray while the
-  supervisor and child processes keep running (on Windows the launcher stays
-  asInvoker; only the helper service is privileged). Launching
-  `aster-launcher` a second time also focuses the existing window.
+- **First run and onboarding** — on first launch (before
+  `ui-state.json` records `onboarding_completed: true`) the window is shown
+  and focused with the onboarding flow. Closing it hides to the tray without
+  losing onboarding; reopening shows it again until onboarding is completed.
+  After onboarding is completed the app starts hidden in the tray. **About →
+  Replay welcome & tour** reopens onboarding in memory (completing again
+  persists the marker; no separate "reset" file is needed).
+- **Show or hide the window** — after onboarding the window starts hidden;
+  left-click the tray icon to show or focus it. Closing the window hides it to
+  the tray while the supervisor and child processes keep running (on Windows
+  the launcher stays asInvoker; only the helper service is privileged).
+  Launching `aster-launcher` a second time also focuses the existing window.
 - **Apply settings** — on **Home**, selections stay staged until **Save
   changes** is clicked. Save writes only the changed values back to
   `launcher.toml` (comment-preserving; `%LOCALAPPDATA%\aoostar-rs\launcher.toml`
@@ -104,7 +150,15 @@ service.
   folder (`%LOCALAPPDATA%\aoostar-rs\logs\` on Windows,
   `$XDG_STATE_HOME/aoostar-rs/logs/` on Linux). Windows helper/HwBridge logs
   are in `%ProgramData%\aoostar-rs\logs\` (`aster-helper.log`,
-  `hwbridge.log`).
+  `hwbridge.log`). On Windows, **Diagnostics → Helper service** shows the live
+  state/version/HwBridge/sensor/PawnIO summary, a **Re-check** button and
+  **Install helper service** (UAC; repair/update uses the same fixed action)
+  when the helper is missing/stopped/outdated/unreachable and installable;
+  when `bin\aster-helper.exe` is missing it shows guidance to re-run
+  `install.ps1` instead. **Download PawnIO** opens <https://pawnio.eu/> through
+  the fixed `open_link("pawnio")` allowlist entry. Removing the service is done
+  with `install.ps1 -Uninstall` or `aster-helper.exe --uninstall-service` from
+  an elevated prompt.
 - **Quit** — tray **Quit** and the About tab's **Quit application** button
   (with confirmation) run the same shared shutdown: blank the LCD, wait briefly
   for `asterctl` to apply it, stop the child processes, join their watchers and
@@ -142,21 +196,26 @@ service.
    Microsoft and preinstalled on supported systems.
 4. Download and install [PawnIO](https://pawnio.eu/) before starting if you
    need CPU/GPU/motherboard temperatures and GPU load. Basic LCD control and
-   system sensors work without it.
+   system sensors work without it. Onboarding Setup and Logs → Diagnostics
+   report whether PawnIO is detected and link to the download page.
 5. The installer starts `aster-launcher.exe` through an `explorer.exe` handoff
-   (normal user, **no UAC prompt**; pass `-NoLaunch` to skip). Left-click the
-   tray icon to open the control window; use the tray menu or the About tab's
-   **Quit application** button to quit. UAC is needed only for installing,
+   (normal user, **no UAC prompt**; pass `-NoLaunch` to skip). On first run the
+   window opens with onboarding; Setup can install/repair the helper service
+   with one UAC prompt (or **Skip for now** / **Skip setup**; the launcher runs
+   in basic mode without hardware temperatures or UART PnP recovery and a
+   compact **Set up** banner remains on Home). After onboarding the app starts
+   hidden in the tray; left-click shows the control window, and the tray menu
+   or About → **Quit application** quits. UAC is needed only for installing,
    repairing or uninstalling the helper service.
 
 Writable state lives per user in `%LOCALAPPDATA%\aoostar-rs`
-(`launcher.toml`, `logs\`, `runtime\display.state`, `runtime\uart.stuck`,
-`runtime\sensors\`); Program Files keeps only immutable binaries/assets and
-`launcher.default.toml`. On first run the launcher migrates an old A1
-`<install_dir>\launcher.toml` (or `install.ps1` migrates it and old logs to
-LocalAppData before replacing Program Files). If the helper service is missing,
-stopped or outdated the app still runs in basic mode (LCD + system sensors,
-no HwBridge sensors/UART PnP recovery) and logs clear diagnostics; the
+(`launcher.toml`, `ui-state.json`, `logs\`, `runtime\display.state`,
+`runtime\uart.stuck`, `runtime\sensors\`); Program Files keeps only immutable
+binaries/assets and `launcher.default.toml`. On first run the launcher migrates
+an old A1 `<install_dir>\launcher.toml` (or `install.ps1` migrates it and old
+logs to LocalAppData before replacing Program Files). If the helper service is
+missing, stopped or outdated the app still runs in basic mode (LCD + system
+sensors, no HwBridge sensors/UART PnP recovery) and logs clear diagnostics; the
 privileged helper's startup guard refuses to run from a user-writable folder.
 
 The portable `dist\` layout contains `aster-launcher.exe`, `install.ps1`,
@@ -317,6 +376,8 @@ makepkg -si
 The launcher creates only per-user state:
 
 - Configuration: `$XDG_CONFIG_HOME/aoostar-rs/launcher.toml`
+- UI state: `$XDG_STATE_HOME/aoostar-rs/ui-state.json` (first-run onboarding
+  completion; missing/corrupt files are treated as not completed and logged)
 - Logs: `$XDG_STATE_HOME/aoostar-rs/logs/`
 - Runtime files and sensor data: `$XDG_RUNTIME_DIR/aoostar-rs/`
 
@@ -346,6 +407,8 @@ feature embeds it in the binary):
 
 ```bash
 (cd crates/aster-launcher/ui && npm ci && npm run check && npm run build)
+# optional pure-logic frontend tests (Node >=22.6; CI uses Node 24):
+(cd crates/aster-launcher/ui && npm run test:logic)
 
 cargo build --release
 AOOSTAR_ASSET_DIR="$PWD" AOOSTAR_BIN_DIR="$PWD/target/release" \

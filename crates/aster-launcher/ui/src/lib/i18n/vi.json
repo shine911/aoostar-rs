@@ -68,7 +68,36 @@
     "logError": "Không thể đọc nhật ký: {error}",
     "logEmpty": "Chưa có nội dung nhật ký.",
     "logFooter": "{file} · {time}",
-    "showingLatest": "Hiển thị các mục mới nhất"
+    "showingLatest": "Hiển thị các mục mới nhất",
+    "helper": {
+      "title": "Dịch vụ trợ giúp",
+      "install": "Cài dịch vụ trợ giúp",
+      "installing": "Đang cài đặt…",
+      "recheck": "Kiểm tra lại",
+      "checking": "Đang kiểm tra…",
+      "checkFailed": "Không thể kiểm tra trạng thái thiết lập: {error}",
+      "notNeeded": "Không cần dịch vụ trợ giúp trên nền tảng này.",
+      "descOff": "Dịch vụ nền tùy chọn bổ sung nhiệt độ phần cứng qua PawnIO và khôi phục LCD sau khi ngủ.",
+      "descRunningHealthy": "HwBridge đang chạy và cảm biến phần cứng hoạt động bình thường.",
+      "descRunningStarting": "Đã kết nối dịch vụ — đang chờ dữ liệu cảm biến phần cứng.",
+      "descRunningIdle": "Đã kết nối dịch vụ — cảm biến phần cứng đang rảnh.",
+      "descOutdated": "Dịch vụ đã cài dùng giao thức cũ hơn. Hãy cài lại dịch vụ trợ giúp để cập nhật.",
+      "descUnavailable": "Dịch vụ đang chạy nhưng trình khởi chạy không kết nối được. Hãy kiểm tra lại hoặc cài lại dịch vụ.",
+      "descError": "Không thể truy vấn dịch vụ trợ giúp. Hãy kiểm tra lại hoặc cài lại.",
+      "missingBinary": "Không tìm thấy tệp thực thi trợ giúp trong thư mục cài đặt. Chạy lại install.ps1 để khôi phục bin\\aster-helper.exe.",
+      "hwbridgeOn": "HwBridge: đang chạy",
+      "hwbridgeOff": "HwBridge: đã dừng",
+      "sensorsHealthy": "Cảm biến: bình thường",
+      "sensorsWaiting": "Cảm biến: đang chờ",
+      "version": "v{version}",
+      "pawnio": "PawnIO: {state}",
+      "pawnioDetected": "Đã phát hiện",
+      "pawnioNotDetected": "Chưa phát hiện",
+      "pawnioUnknown": "Không rõ",
+      "downloadPawnio": "Tải PawnIO",
+      "installedToast": "Đã cài đặt và khởi chạy dịch vụ trợ giúp.",
+      "descStatusUnavailable": "Chưa có trạng thái thiết lập. Nhấn Kiểm tra lại để truy vấn dịch vụ trợ giúp."
+    }
   },
   "about": {
     "authorsTitle": "Tác giả & người đóng góp",
@@ -90,7 +119,8 @@
     "builtWithLabel": "Xây dựng bằng",
     "thirdParty": "Thông báo bên thứ ba cho phông chữ, thư viện .NET và crate Rust được đính kèm trong kho mã nguồn.",
     "quitNote": "Thoát sẽ tắt màn hình LCD và dừng các tiến trình nền (menu khay cũng có mục Thoát).",
-    "quit": "Thoát ứng dụng"
+    "quit": "Thoát ứng dụng",
+    "replay": "Xem lại chào mừng & tham quan"
   },
   "quit": {
     "title": "Thoát ứng dụng?",
@@ -106,9 +136,138 @@
     "openLinkFailed": "Không thể mở liên kết: {error}",
     "logFailed": "Không thể đọc nhật ký: {error}",
     "quitFailed": "Không thể thoát ứng dụng: {error}",
-    "listenFailed": "Không thể lắng nghe cập nhật trạng thái: {error}"
+    "listenFailed": "Không thể lắng nghe cập nhật trạng thái: {error}",
+    "helperInstalled": "Đã cài đặt và khởi chạy dịch vụ trợ giúp.",
+    "onboardingSaveFailed": "Không thể lưu trạng thái hướng dẫn: {error}"
   },
   "errors": {
     "loadFailed": "Không thể tải trạng thái trình khởi chạy: {error}"
+  },
+  "onboarding": {
+    "regionLabel": "Chào mừng & thiết lập",
+    "stepOf": "Bước {step}/{total} · {label}",
+    "steps": {
+      "welcome": "Chào mừng",
+      "setup": "Thiết lập",
+      "tour": "Tham quan nhanh",
+      "ready": "Sẵn sàng"
+    },
+    "skip": {
+      "setup": "Bỏ qua thiết lập",
+      "onboarding": "Bỏ qua hướng dẫn"
+    },
+    "welcome": {
+      "title": "AOOSTAR LCD",
+      "tagline": "Màn hình phụ của bạn, trong tầm kiểm soát.",
+      "hint": "Nhấp hoặc nhấn phím bất kỳ để bỏ qua",
+      "continue": "Tiếp tục"
+    },
+    "setup": {
+      "title": "Thiết lập AOOSTAR LCD",
+      "subtitle": "Trình khởi chạy chạy với quyền người dùng thường. Dịch vụ trợ giúp tùy chọn chạy nền với quyền Quản trị viên để đọc cảm biến phần cứng và khôi phục sau khi ngủ.",
+      "readyTitle": "Sẵn sàng sử dụng",
+      "readyNote": "Không cần thiết lập thêm",
+      "lcdTitle": "Màn hình LCD & chủ đề",
+      "lcdDesc": "asterctl · hiển thị chủ đề bạn chọn trên màn hình LCD phụ",
+      "sensorsTitle": "Cảm biến hệ thống",
+      "sensorsDesc": "aster-sysinfo · tải CPU, bộ nhớ, ổ đĩa và mạng",
+      "readyTag": "Sẵn sàng",
+      "helperTitle": "Dịch vụ trợ giúp tùy chọn",
+      "helperRowTitle": "aster-helper",
+      "helperRowDesc": "Một dịch vụ nền · cài đặt một lần với sự đồng ý của Quản trị viên",
+      "helperDesc": "Bổ sung hai tính năng mà không cần chạy trình khởi chạy bằng quyền Quản trị viên:",
+      "featureTemps": "Nhiệt độ CPU / GPU / bo mạch chủ qua PawnIO",
+      "featureSleep": "Khôi phục màn hình LCD sau khi ngủ (đặt lại USB UART)",
+      "uacNote": "Hỏi quyền Quản trị viên một lần · có thể cài sau trong Nhật ký → Chẩn đoán",
+      "install": "Cài dịch vụ trợ giúp",
+      "installing": "Đang cài đặt…",
+      "continue": "Tiếp tục",
+      "skipForNow": "Tạm thời bỏ qua",
+      "back": "Quay lại",
+      "recheck": "Kiểm tra lại",
+      "checking": "Đang kiểm tra…",
+      "installedSuccess": "Đã cài đặt và khởi chạy dịch vụ trợ giúp.",
+      "notInstallable": "Không thể cài dịch vụ trợ giúp từ đây vì thiếu bin\\aster-helper.exe. Hãy chạy lại install.ps1 để sửa bản cài đặt.",
+      "statusError": "Không thể kiểm tra trạng thái thiết lập: {error}",
+      "notConnected": "Không có trạng thái — hãy kiểm tra lại thiết lập."
+    },
+    "pawnio": {
+      "notDetectedTitle": "Trình điều khiển PawnIO",
+      "notDetected": "cần thiết cho nhiệt độ phần cứng — chưa được phát hiện.",
+      "detected": "Đã phát hiện PawnIO — nhiệt độ phần cứng đã sẵn sàng.",
+      "unknown": "Không thể kiểm tra PawnIO. Nhiệt độ phần cứng cần trình điều khiển PawnIO.",
+      "download": "Tải PawnIO"
+    },
+    "tour": {
+      "title": "Cách trình khởi chạy hoạt động",
+      "subtitle": "Ba điều cần biết — bạn có thể mở lại phần tham quan này bất cứ lúc nào trong tab Giới thiệu.",
+      "trayTitle": "Nằm trong khay hệ thống",
+      "trayDesc": "Nhấp trái biểu tượng khay để mở hoặc đưa cửa sổ ra trước. Nhấp phải → Thoát. Đóng cửa sổ sẽ ẩn xuống khay và giữ màn hình LCD tiếp tục chạy.",
+      "homeTitle": "Trang chính: xem trước, rồi Lưu",
+      "homeDesc": "Chọn thẻ chủ đề để xem trước, chọn chu kỳ làm mới và chế độ màn hình, rồi nhấn Lưu thay đổi. Thay đổi được lưu vào launcher.toml.",
+      "logsTitle": "Nhật ký & trạng thái trợ giúp",
+      "logsDesc": "Nhật ký hiển thị từng tiến trình được giám sát, trình xem nhật ký và cho phép cài hoặc sửa dịch vụ trợ giúp sau này.",
+      "logsTitleNoHelper": "Nhật ký & chẩn đoán",
+      "logsDescNoHelper": "Nhật ký hiển thị từng tiến trình được giám sát, trình xem nhật ký và lối tắt tới thư mục nhật ký.",
+      "note": "Mọi thứ chạy dưới quyền người dùng thường; chỉ dịch vụ aster-helper tùy chọn dùng quyền Quản trị viên và chỉ được cài sau khi bạn đồng ý.",
+      "noteNoHelper": "Mọi thứ chạy dưới quyền người dùng thường — không cần quyền Quản trị viên hay dịch vụ nền.",
+      "skipTour": "Bỏ qua tham quan",
+      "next": "Tiếp",
+      "back": "Quay lại"
+    },
+    "ready": {
+      "title": "Mọi thứ đã sẵn sàng",
+      "subtitle": "Toàn quyền điều khiển AOOSTAR LCD — không hỏi Quản trị viên khi mở ứng dụng.",
+      "lcdTitle": "Màn hình LCD & chủ đề",
+      "lcdDesc": "asterctl · đang chạy dưới quyền bạn",
+      "sensorsTitle": "Cảm biến hệ thống",
+      "sensorsDesc": "aster-sysinfo · đang chạy dưới quyền bạn",
+      "active": "Đang hoạt động",
+      "helperTitle": "Cảm biến phần cứng & khôi phục sau ngủ",
+      "helperDescConnected": "dịch vụ aster-helper · đã kết nối",
+      "helperDescPending": "dịch vụ aster-helper · đang chờ cảm biến",
+      "helperDescOff": "dịch vụ aster-helper · chế độ cơ bản",
+      "noHelperNote": "Không cần dịch vụ bổ sung trên nền tảng này.",
+      "footerWindows": "Bạn có thể cài hoặc sửa dịch vụ trợ giúp bất cứ lúc nào trong Nhật ký → Chẩn đoán.",
+      "footerOther": "Bạn có thể thay đổi cài đặt và xem nhật ký bất cứ lúc nào trong Trang chính và Nhật ký.",
+      "open": "Mở AOOSTAR LCD",
+      "back": "Quay lại",
+      "pawnioDetected": "Đã phát hiện PawnIO",
+      "pawnioNotDetected": "Chưa phát hiện PawnIO — nhiệt độ phần cứng cần trình điều khiển này",
+      "pawnioUnknown": "Không rõ trạng thái PawnIO — nhiệt độ phần cứng cần trình điều khiển này"
+    },
+    "stepShort": "Bước {step}/{total}"
+  },
+  "helper": {
+    "states": {
+      "running": "Đã cài · Đang chạy",
+      "notInstalled": "Chưa cài đặt",
+      "stopped": "Đã dừng",
+      "outdated": "Cần cập nhật",
+      "unavailable": "Không thể kết nối",
+      "error": "Lỗi trạng thái",
+      "starting": "Đang khởi động…",
+      "unsupported": "Không hỗ trợ",
+      "unknown": "Không rõ trạng thái"
+    },
+    "ready": {
+      "connected": "Đã kết nối",
+      "sensorsPending": "Đang chạy · chờ cảm biến",
+      "notInstalled": "Chưa cài — chế độ cơ bản",
+      "stopped": "Đã dừng — chế độ cơ bản",
+      "outdated": "Cần cập nhật — chế độ cơ bản",
+      "unavailable": "Không kết nối được — chế độ cơ bản",
+      "error": "Lỗi trạng thái — chế độ cơ bản",
+      "starting": "Đang khởi động — chế độ cơ bản",
+      "unknown": "Không có trạng thái"
+    },
+    "errors": {
+      "cancelled": "Đã hủy yêu cầu quyền Quản trị viên. Bạn có thể thử lại hoặc tạm thời bỏ qua.",
+      "failed": "Không thể cài dịch vụ trợ giúp: {error}"
+    }
+  },
+  "home": {
+    "helperBanner": "Dịch vụ trợ giúp: {state} — cảm biến phần cứng & khôi phục sau ngủ không khả dụng",
+    "helperBannerAction": "Thiết lập"
   }
 }

@@ -1,6 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { DisplayModeValue, LinkId, SetupStatusDto, StateDto } from './types';
+import type {
+  DisplayModeValue,
+  LinkId,
+  SetupStatusDto,
+  StateDto,
+  UiStateDto,
+} from './types';
 
 export const getState = (): Promise<StateDto> => invoke<StateDto>('get_state');
 
@@ -24,6 +30,11 @@ export const getSetupStatus = (): Promise<SetupStatusDto> => invoke<SetupStatusD
 
 export const installHelperService = (): Promise<SetupStatusDto> =>
   invoke<SetupStatusDto>('install_helper_service');
+
+export const getUiState = (): Promise<UiStateDto> => invoke<UiStateDto>('get_ui_state');
+
+export const completeOnboarding = (): Promise<UiStateDto> =>
+  invoke<UiStateDto>('complete_onboarding');
 
 export const quitApp = (): Promise<void> => invoke<void>('quit_app');
 

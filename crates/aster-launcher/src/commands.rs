@@ -141,6 +141,20 @@ pub fn open_logs_dir(state: State<'_, LauncherState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn get_ui_state(state: State<'_, LauncherState>) -> crate::ui_state::UiStateDto {
+    crate::ui_state::load_for_state(state.inner())
+}
+
+#[tauri::command]
+pub fn complete_onboarding(
+    state: State<'_, LauncherState>,
+) -> Result<crate::ui_state::UiStateDto, String> {
+    crate::ui_state::complete_for_state(state.inner()).inspect_err(|err| {
+        log_ipc(state.inner(), &format!("complete_onboarding failed: {err}"));
+    })
+}
+
+#[tauri::command]
 pub fn get_setup_status(state: State<'_, LauncherState>) -> crate::setup::SetupStatusDto {
     crate::setup::build_setup_status(state.layout.assets_dir())
 }
@@ -170,13 +184,13 @@ pub fn quit_app(app: AppHandle, state: State<'_, LauncherState>) {
     crate::shutdown::start_shutdown(&app);
 }
 
-/// Fixed allowlist of external links the About tab may open.
+/// Fixed allowlist of external links the UI may open.
 ///
 /// The webview only sends one of these stable IDs; it can never pass an
 /// arbitrary URL or path to the OS opener. Keep this set limited to the
-/// project repository, its license files, the upstream repository and the
-/// contributors' GitHub profiles.
-pub const LINK_TARGETS: [(&str, &str); 9] = [
+/// project repository, its license files, the upstream repository, the
+/// contributors' GitHub profiles and the PawnIO download site.
+pub const LINK_TARGETS: [(&str, &str); 10] = [
     ("repo", "https://github.com/shine911/aoostar-rs"),
     ("issues", "https://github.com/shine911/aoostar-rs/issues"),
     (
@@ -195,6 +209,7 @@ pub const LINK_TARGETS: [(&str, &str); 9] = [
     ("profile_shine911", "https://github.com/shine911"),
     ("profile_zehnm", "https://github.com/zehnm"),
     ("profile_modhack", "https://github.com/modhack"),
+    ("pawnio", "https://pawnio.eu/"),
 ];
 
 /// Resolves an About-tab link ID to its hardcoded URL.
@@ -365,10 +380,15 @@ mod tests {
                 ("profile_shine911", "https://github.com/shine911"),
                 ("profile_zehnm", "https://github.com/zehnm"),
                 ("profile_modhack", "https://github.com/modhack"),
+                ("pawnio", "https://pawnio.eu/"),
             ]
         );
-        for (_, url) in LINK_TARGETS {
-            assert!(url.starts_with("https://github.com/"));
+        for (id, url) in LINK_TARGETS {
+            if id == "pawnio" {
+                assert_eq!(url, "https://pawnio.eu/");
+            } else {
+                assert!(url.starts_with("https://github.com/"));
+            }
             assert!(!url.chars().any(|c| c.is_whitespace() || c.is_control()));
         }
     }

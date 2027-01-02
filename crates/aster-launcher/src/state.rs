@@ -131,6 +131,10 @@ impl PlatformLayout {
         self.paths.display_state.clone()
     }
 
+    pub fn ui_state_file(&self) -> PathBuf {
+        self.paths.ui_state_file()
+    }
+
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn stuck_file(&self) -> PathBuf {
         self.paths.stuck_file.clone()

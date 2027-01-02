@@ -1,7 +1,15 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import type { StateDto } from '../types';
+  import type { LinkId, SetupStatusDto, StateDto } from '../types';
   import { t } from '../i18n';
+  import {
+    canOfferHelperInstall,
+    helperChip,
+    helperInstallErrorKind,
+    helperLogsDescriptionKey,
+    isHelperRunning,
+    pawnioPresentation,
+  } from '../onboarding';
 
   let {
     appState,
@@ -13,6 +21,14 @@
     autoRefreshSeconds,
     onRefreshLog,
     onOpenLogs,
+    setupStatus,
+    setupError,
+    setupRefreshing,
+    installingHelper,
+    helperInstallError,
+    onRefreshSetup,
+    onInstallHelper,
+    onOpenLink,
   }: {
     appState: StateDto;
     logLines: string[];
@@ -23,7 +39,23 @@
     autoRefreshSeconds: number;
     onRefreshLog: () => void;
     onOpenLogs: () => void;
+    setupStatus: SetupStatusDto | null;
+    setupError: string | null;
+    setupRefreshing: boolean;
+    installingHelper: boolean;
+    helperInstallError: string | null;
+    onRefreshSetup: () => void;
+    onInstallHelper: () => void;
+    onOpenLink: (link: LinkId) => void;
   } = $props();
+
+  const isWindows = $derived((setupStatus?.platform ?? appState.platform) === 'windows');
+  const chip = $derived(helperChip(setupStatus));
+  const pawnio = $derived(isWindows ? pawnioPresentation(setupStatus?.pawnio_state) : null);
+  const canInstall = $derived(canOfferHelperInstall(setupStatus));
+  const helperRunning = $derived(isHelperRunning(setupStatus));
+  const installErrorKind = $derived(helperInstallErrorKind(helperInstallError));
+  const helperDescKey = $derived(helperLogsDescriptionKey(setupStatus));
 
   const LOG_FILE_NAME = 'launcher.log';
   const LOG_TAIL_LINES = 200;
@@ -96,7 +128,110 @@
     {:else}
       <p class="empty-note">{$t('logs.noChildren')}</p>
     {/if}
+    {#if !isWindows}
+      <p class="empty-note helper-na">{$t('logs.helper.notNeeded')}</p>
+    {/if}
   </div>
+
+  {#if isWindows}
+    <section class="card diag-card helper-diag-card" aria-labelledby="helper-diag-title">
+      <div class="card-head helper-diag-head">
+        <div class="helper-title-row">
+          <h2 id="helper-diag-title" class="card-title">{$t('logs.helper.title')}</h2>
+          <span
+            class="tag {chip.tone}"
+            role="status"
+            title={setupStatus?.reasons.join('; ') || undefined}
+          >
+            <span class="dot" aria-hidden="true"></span>{$t(chip.labelKey)}
+          </span>
+          {#if setupStatus?.helper_version}
+            <span class="helper-version">
+              {$t('logs.helper.version', { version: setupStatus.helper_version })}
+            </span>
+          {/if}
+        </div>
+        <div class="helper-actions-row">
+          {#if canInstall}
+            <button
+              id="logs-install-helper"
+              type="button"
+              class="btn small primary"
+              onclick={onInstallHelper}
+              disabled={installingHelper}
+              aria-busy={installingHelper}
+            >
+              {#if installingHelper}
+                <span class="spinner small" aria-hidden="true"></span>
+              {/if}
+              {installingHelper ? $t('logs.helper.installing') : $t('logs.helper.install')}
+            </button>
+          {/if}
+          <button
+            id="logs-refresh-setup"
+            type="button"
+            class="btn small ghost"
+            onclick={onRefreshSetup}
+            disabled={setupRefreshing || installingHelper}
+          >
+            {#if setupRefreshing}
+              <span class="spinner small" aria-hidden="true"></span>
+            {/if}
+            {setupRefreshing ? $t('logs.helper.checking') : $t('logs.helper.recheck')}
+          </button>
+        </div>
+      </div>
+      <p class="helper-diag-desc">{$t(helperDescKey)}</p>
+      {#if (helperRunning && setupStatus) || pawnio}
+        <div class="helper-diag-meta">
+          {#if helperRunning && setupStatus}
+            <span class="meta-item {setupStatus.hwbridge_running ? 'ok' : ''}">
+              {$t(setupStatus.hwbridge_running ? 'logs.helper.hwbridgeOn' : 'logs.helper.hwbridgeOff')}
+            </span>
+            <span class="meta-sep" aria-hidden="true">·</span>
+            <span class="meta-item {setupStatus.sensors_healthy ? 'ok' : ''}">
+              {$t(setupStatus.sensors_healthy ? 'logs.helper.sensorsHealthy' : 'logs.helper.sensorsWaiting')}
+            </span>
+          {/if}
+          {#if pawnio}
+            {#if helperRunning}
+              <span class="meta-sep" aria-hidden="true">·</span>
+            {/if}
+            <span class="pawnio-meta {pawnio.tone}">
+              <span class="dot" aria-hidden="true"></span>
+              {$t('logs.helper.pawnio', { state: $t(pawnio.labelKey) })}
+            </span>
+            {#if pawnio.showLink}
+              <button
+                type="button"
+                class="pawnio-inline-link"
+                onclick={() => onOpenLink('pawnio')}
+              >
+                {$t('logs.helper.downloadPawnio')} ↗
+              </button>
+            {/if}
+          {/if}
+        </div>
+      {/if}
+      {#if installErrorKind}
+        <p class="inline-error helper-diag-error" role="alert">
+          {#if installErrorKind === 'cancelled'}
+            {$t('helper.errors.cancelled')}
+          {:else}
+            {$t('helper.errors.failed', { error: helperInstallError ?? '' })}
+          {/if}
+        </p>
+      {/if}
+      {#if setupError}
+        <p class="inline-error helper-diag-error" role="alert">
+          {$t('logs.helper.checkFailed', { error: setupError })}
+        </p>
+      {/if}
+      {#if setupStatus && !setupStatus.installable && !helperRunning && setupStatus.helper_state !== 'unsupported'}
+        <p class="helper-diag-guidance">{$t('logs.helper.missingBinary')}</p>
+      {/if}
+    </section>
+  {/if}
 
   <div class="card log-card" aria-labelledby="log-title">
     <div class="card-head">

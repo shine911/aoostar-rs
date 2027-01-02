@@ -13,10 +13,12 @@ replaced).
   (no elevation, no install guard here); WebView2 check then Tauri builder.
   Starts the supervisor in `setup` (config provisioning/migration, child specs,
   `DisplayControl`, watcher threads, Windows power/job wiring + helper
-  `RestartUart` callback), starts the background state-events thread, the
-  Windows helper startup handshake (background thread: `Ping` +
-  `EnsureSensors(refresh)`), Linux SIGINT/SIGTERM handler, single-instance
-  plugin and tray.
+  `RestartUart` callback), reads `ui-state.json` before building the tray and
+  shows/focuses the main window on startup when onboarding is not completed
+  (otherwise keeps hidden-to-tray; tray failure still shows the window as
+  fallback), starts the background state-events thread, the Windows helper
+  startup handshake (background thread: `Ping` + `EnsureSensors(refresh)`),
+  Linux SIGINT/SIGTERM handler, single-instance plugin and tray.
 - `src/state.rs` — `LauncherState` managed state (paths/layout, shared specs,
   child handles, watcher join handles, display control, `quit`/`shutting_down`,
   current theme/refresh atomics, tray availability), the serde `StateDto` plus
@@ -26,21 +28,33 @@ replaced).
   `aster-launcher-core::paths::LauncherPaths::windows_from_lookup`). Windows
   provision/migrate: seed `%LOCALAPPDATA%\aoostar-rs\launcher.toml` from
   `<install>\launcher.default.toml`, or migrate a readable legacy
-  `<install>\launcher.toml` once (comments preserved, logged). `APP_VERSION`
+  `<install>\launcher.toml` once (comments preserved, logged). `PlatformLayout`
+  also exposes `ui_state_file()` (Windows `%LOCALAPPDATA%\aoostar-rs\ui-state.json`;
+  Linux `$XDG_STATE_HOME/aoostar-rs/ui-state.json`). `APP_VERSION`
   (`"0.7.1"`) is the single static app-version constant emitted as
   `StateDto.version`; bump it for releases (deliberately separate from the
   `0.1.0` crate version).
+- `src/ui_state.rs` — narrow persistent UI state for onboarding:
+  `UiStateDto` (`onboarding_version`, `onboarding_completed`), `load_ui_state`
+  and `save_onboarding_completed`. File format
+  `{"onboarding_version":1,"onboarding_completed":true}`; missing files mean
+  not completed, corrupt/unreadable files are logged and treated as not
+  completed (wrong version also counts as not completed), saves never panic
+  and return a clear error. Unit tests cover missing/save/corrupt/version/
+  unreadable cases.
 - `src/commands.rs` — Tauri commands (`get_state`, `set_theme`,
   `set_refresh_time`, `set_display_mode`, `tail_log`, `open_logs_dir`,
-  `open_link`, `get_setup_status`, `install_helper_service`, `quit_app`).
+  `open_link`, `get_setup_status`, `install_helper_service`, `get_ui_state`,
+  `complete_onboarding`, `quit_app`).
   Mutations validate, call `aster-launcher-core::actions`, and log failures; on
   success they emit `state-changed` too. On Windows `set_refresh_time` also
   calls the helper's `EnsureSensors(new_refresh)` after a successful save.
   `open_link` accepts only fixed link IDs mapped to hardcoded
-  repository/license/upstream/contributor URLs (`repo`, `issues`, `releases`,
-  `license_mit`, `license_apache`, `upstream`, `profile_shine911`,
-  `profile_zehnm`, `profile_modhack`); arbitrary URLs/IDs are rejected and
-  logged. Openers are resolved by absolute path: Windows uses
+  repository/license/upstream/contributor URLs and the PawnIO download page
+  (`repo`, `issues`, `releases`, `license_mit`, `license_apache`, `upstream`,
+  `profile_shine911`, `profile_zehnm`, `profile_modhack`, `pawnio` ->
+  `https://pawnio.eu/`); arbitrary URLs/IDs are rejected and logged. Openers
+  are resolved by absolute path: Windows uses
   `GetSystemWindowsDirectoryW() + explorer.exe` for both folders and approved
   links (desktop-shell handoff, no `ShellExecuteW`), Linux/macOS resolve
   absolute `/usr/bin/xdg-open` / `/usr/bin/open` candidates with an
@@ -55,7 +69,8 @@ replaced).
   `<install>\bin\aster-helper.exe --install-service` (UAC cancel -> friendly
   error; waits for exit and polls the refreshed status). Non-Windows returns
   `helper_state: "unsupported"`, `pawnio_state: "not_applicable"` and a clear
-  error from `install_helper_service`.
+  error from `install_helper_service`. The onboarding Setup, Logs Diagnostics
+  card and Home helper banner consume this DTO/command (no UAC on app start).
 - `src/helper_sync.rs` (Windows) — best-effort helper calls: startup `Ping` +
   `EnsureSensors`, refresh-save `EnsureSensors`, bounded shutdown
   `StopSensors`, and the power/stuck-watcher `RestartUart` callback. Missing/
@@ -98,26 +113,30 @@ Not Found: TaskDialogIndirect" at launch). The elevated service lives in
 
 ```
 ui/
-  package.json / package-lock.json   Node engines >=20; scripts dev/build/check/verify:i18n
+  package.json / package-lock.json   Node engines >=20; scripts dev/build/check/verify:i18n/test:logic
   vite.config.ts / svelte.config.js / tsconfig.json
   index.html                         Vite entry
   scripts/check-i18n.mjs             key parity + literal usage check (part of npm run check)
+  scripts/onboarding.test.ts         pure-logic Node tests for onboarding/helper mapping (`npm run test:logic`)
   src/main.ts                        mounts App, initializes locale/title
-  src/App.svelte                     applied/draft state, save/reset/error logic, log timer
-  src/app.css                        design tokens (dark + light prefers-color-scheme), layout
-  src/lib/api.ts                     typed invoke/listen wrappers (incl. openLink, getSetupStatus, installHelperService)
-  src/lib/types.ts                   StateDto / Draft / TabId / SetupStatusDto / command result types
+  src/App.svelte                     applied/draft state, save/reset/error logic, timers, onboarding/UI-state/setup polling
+  src/app.css                        design tokens (dark + light prefers-color-scheme), layout, tags/banner/helper card
+  src/lib/api.ts                     typed invoke/listen wrappers (incl. openLink, getSetupStatus, installHelperService, getUiState, completeOnboarding)
+  src/lib/types.ts                   StateDto / Draft / TabId / SetupStatusDto / UiStateDto / OnboardingStep / command result types
+  src/lib/onboarding.ts              pure step lists + helper/PawnIO status mapping (tested)
   src/lib/labels.ts                  localized theme/display label helpers + backend fallback
   src/lib/version.ts                 formatAppVersion() — `v<version>` or `dev-channel` fallback
   src/lib/i18n/                      en.json, vi.json, index.ts (locale store + $t helper)
-  src/lib/components/                Header, TabBar, ThemesSection, RefreshSection,
-                                     DisplaySection, LogsPanel, AboutPanel, Toast, ConfirmDialog
+  src/lib/components/                Header, TabBar, ThemesSection, RefreshSection, DisplaySection,
+                                     LogsPanel, AboutPanel, Onboarding, Toast, ConfirmDialog
   src/assets/themes/theme_{0..3}.jpg 480x270 bundled theme thumbnails
   src/assets/avatars/                bundled author avatars (zehnm.png, shine911.jpg, modhack.jpg)
   preview.png / preview-dark.png     dark Home screenshot (920x660, captured on WSLg X11)
   preview-light.png                  light Home screenshot
-  preview-logs.png / preview-about.png  dark Logs / About screenshots
-  (root README reuses copies as docs/img/launcher-{home-dark,home-light,logs,about}.png)
+  preview-logs.png / preview-about.png  dark Logs (Windows helper card) / About (Replay button) screenshots
+  preview-onboarding-{welcome,setup,tour,ready}.png  Windows-flow onboarding screenshots (920x660)
+  preview-home-banner.png            Home with the Windows helper-missing banner
+  (root README reuses copies as docs/img/launcher-{home-dark,home-light,logs,about,home-helper-banner,onboarding-*}.png)
 ```
 
 - **Window / layout**: fixed 920x660, `resizable: false`, `maximizable: false`
@@ -153,21 +172,73 @@ ui/
   clean/saving. Closing/hiding the window does not block or destroy the
   webview, so an unsaved draft remains when the window is reopened from the
   tray; `state-changed` continues to update the applied baseline.
+- **Onboarding (A2-2)**: on load `App.svelte` calls `get_state`,
+  `get_ui_state` and `get_setup_status` (UI-state/setup failures are tolerated
+  non-blockingly; setup failures show inline). While onboarding is active the
+  full 920x660 window is replaced by `Onboarding.svelte` (no header/tabs),
+  using `onboardingSteps(isWindows)` from `lib/onboarding.ts`: Windows =
+  `welcome → setup → tour → ready` (4 steps), Linux/macOS = `welcome → tour →
+  ready` (3 steps, Setup skipped). Platform comes from
+  `SetupStatusDto.platform` (fallback `StateDto.platform`). **Welcome** is a
+  CSS/Svelte splash (~1.4 s logo pop, ripple rings, title/tagline, loading
+  dots); click anywhere or any key/Esc skips to the next step, timers are
+  cleaned on destroy/step change, and `prefers-reduced-motion` disables
+  animations and advances promptly (~550 ms). **Setup** (Windows only) shows
+  Ready rows for `asterctl`/`aster-sysinfo`, the helper card with localized
+  chip (`helperChip`), Re-check, UAC **Install helper service** / **Continue**
+  (busy state, double-click guard, localized cancel/error messages, retry,
+  `installable:false` guidance), and PawnIO callout (`pawnioPresentation`;
+  `not_detected` amber + **Download PawnIO** via `open_link('pawnio')`,
+  `detected` subtle success, `unknown` neutral/link; never blocks). Top-right
+  **Skip setup** completes onboarding; footer **Skip for now** advances to
+  Quick tour. **Quick tour** has three cards (tray behavior, Home preview→Save,
+  Logs/helper status) + normal-user/admin note (Linux variant has no helper
+  references); footer **Skip tour** advances to Ready, **Next** also goes to
+  Ready, **Back** returns to Setup (Windows) / Welcome (Linux). **Ready** shows
+  honest live rows from `helperReady`/`helperReadyDescriptionKey`: helper is
+  Connected only when running with `sensors_healthy`, otherwise a localized
+  basic-mode warning; PawnIO subtle note when relevant; Linux shows no helper
+  row plus "No extra services needed". **Open AOOSTAR LCD** calls
+  `complete_onboarding`, returns to the main UI on Home; top-right skip on
+  Tour completes immediately. `About → Replay welcome & tour` sets
+  `onboardingActive` again (remounting Welcome; no ui-state deletion) and
+  completing persists again. Setup status is polled every ~3 s while
+  onboarding is active or Logs is visible (paused when hidden, plus after
+  actions). All controls are native buttons with focus moved to the step
+  container (never trapped), `role=status`/`alert`/`note` and
+  `aria-labelledby` labels.
+- **Home helper banner**: after onboarding completes on Windows, when
+  `shouldShowHelperBanner` is true (`helper_available == false`, helper state
+  not `unsupported`), Home shows a compact amber one-line banner
+  "Helper service: {state} — hardware sensors & sleep recovery unavailable"
+  with **Set up** jumping to Logs (triggering refresh). It hides reactively
+  once the helper is running; Linux never shows it. Layout keeps 920x660 with
+  no page scroll in en/vi.
 - **Logs**: child tiles are rendered from `state.children` (name + localized
   Running/Unhealthy; the backend only exposes `name` and `healthy`, so no PIDs
   are shown), plus the `open_logs_dir` button and the **Launcher log** card
   (`tail_log(200)`) with a manual Refresh button, auto-refresh every 4 s while
   `document.visibilityState` is visible (paused when hidden), a monospace
   internally scrolling viewer, and a footer with `launcher.log` + last refresh
-  time. Command errors are caught and surfaced as toasts or inline messages,
-  never unhandled rejections.
+  time. On Windows a compact **Helper service** Diagnostics card between
+  Diagnostics and the log shows the state chip, helper version, localized
+  HwBridge/sensors meta on running, PawnIO status + inline **Download PawnIO**
+  when missing/unknown, **Install helper service** (when `canOfferHelperInstall`:
+  Windows + `installable` + not running, one UAC prompt, busy/error handling)
+  or **Re-check**, missing-binary guidance (`installable:false`), inline
+  localized errors and setup-check failures. Setup status is polled every ~3 s
+  while Logs is visible (and after opening Logs/actions); on Linux/macOS
+  Diagnostics shows the neutral "No helper service needed on this platform"
+  note instead of the card. Command errors are caught and surfaced as toasts or
+  inline messages, never unhandled rejections.
 - **About**: static data in `AboutPanel.svelte` (authors in order zehnm,
   shine911, Modhack with bundled avatars from GitHub; dual license MIT OR
   Apache-2.0; source `github.com/shine911/aoostar-rs`; tech chips; thanks and
   third-party notices). External link clicks send fixed `LinkId` values to
   `open_link` (never raw URLs) so they open in the default browser via the
-  allowlisted mapping instead of navigating the webview. The About tab has no
-  hero card, no Author/Upstream badges, and no version.
+  allowlisted mapping instead of navigating the webview. The footer has
+  **Replay welcome & tour** (reopens onboarding) next to **Quit application**.
+  The About tab has no hero card, no Author/Upstream badges, and no version.
 - **Quit**: the **Quit application** button on the About tab opens the existing
   localized confirmation dialog (Cancel / Quit, Escape cancels) and then
   invokes `quit_app` (tray Quit remains the primary path); both use the same
@@ -187,12 +258,14 @@ ui/
 ### i18n
 
 - `src/lib/i18n/en.json` and `vi.json` are nested JSON with **identical key
-  sets** (78 keys): `header.*`, `tabs.*`, `themes.0`..`themes.3`, `refresh.*`
-  (incl. `refresh.note`), `display.modes.{on,off,follow}.{name,description}`,
-  `actions.*`, `logs.*`, `about.*` (incl. `about.roles.{zehnm,shine911,modhack}`),
-  `quit.*`, `toast.*` (incl. `toast.openLinkFailed`), `errors.*`. All visible UI
-  copy goes through `$t(key, params?)`; only proper names, URLs/handles,
-  license/tech names, raw log lines and paths stay literal.
+  sets** (209 keys): existing `header.*`, `tabs.*`, `themes.0`..`themes.3`,
+  `refresh.*`, `display.*`, `actions.*`, `logs.*` (plus `logs.helper.*` helper
+  card/PawnIO strings), `about.*` (incl. `about.roles.*` and `about.replay`),
+  `quit.*`, `toast.*`, `errors.*`, plus new `onboarding.*` (steps, welcome,
+  setup, PawnIO, tour, ready, skip/back labels), `helper.*` (`states.*`,
+  `ready.*`, `errors.*`) and `home.*` (helper banner). All visible UI copy goes
+  through `$t(key, params?)`; only proper names, URLs/handles, license/tech
+  names, raw log lines and paths stay literal.
 - Locale selection: `localStorage["aster-launcher.locale"]` (`en`/`vi`) if
   present, otherwise `navigator.language` starting with `vi` selects `vi`,
   else `en`. There is no language-switcher UI in the MVP; calling
@@ -201,9 +274,13 @@ ui/
   missing keys fall back to English then the key itself; theme labels fall back
   to the backend-provided label.
 - `npm run verify:i18n` (also run first by `npm run check`) verifies en/vi key
-  parity, non-empty strings, dynamic theme/display/about-role keys, and literal
-  `$t` / `translate` usages in `src/`. It currently reports **78 keys** in both
-  files with identical key sets.
+  parity, non-empty strings, dynamic theme/display/about-role/onboarding/helper
+  mapping keys, and literal `$t` / `translate` usages in `src/`. It currently
+  reports **209 keys** in both files with identical key sets.
+- `npm run test:logic` runs `scripts/onboarding.test.ts` with Node's built-in
+  test runner (Node >=22.6 type stripping; CI uses Node 24) covering step lists,
+  helper chip/Ready mapping, banner/install gating, UAC-cancel classification,
+  Logs descriptions and PawnIO presentation.
 
 ### Build / check / dev
 
@@ -217,6 +294,7 @@ Windows cross-check from Linux needs `x86_64-pc-windows-msvc` and `llvm-rc`.
 cd crates/aster-launcher/ui
 npm ci
 npm run check      # verify:i18n + svelte-check --tsconfig ./tsconfig.json
+npm run test:logic # pure onboarding/helper mapping tests (Node >=22.6)
 npm run build      # writes ui/dist (gitignored; not committed)
 ```
 
@@ -226,7 +304,7 @@ frontend must be built first (clean checkout / CI):
 
 ```sh
 # from crates/aster-launcher
-npm --prefix ui ci && npm --prefix ui run check && npm --prefix ui run build
+npm --prefix ui ci && npm --prefix ui run check && npm --prefix ui run test:logic && npm --prefix ui run build
 cargo build -p aster-launcher          # embeds ui/dist, no dev server needed
 cargo test --workspace
 cargo check -p aster-launcher --target x86_64-pc-windows-msvc
@@ -290,9 +368,11 @@ Commands (typed wrappers in `ui/src/lib/api.ts`):
 | `set_display_mode` | `{ mode: "on" \| "off" \| "follow" }` | `StateDto` or error string |
 | `tail_log` | `{ lines: u32 }` | `string[]` (max 200 lines, last 512 KiB scanned) |
 | `open_logs_dir` | — | `null` or error string |
-| `open_link` | `{ link: "repo" \| "issues" \| "releases" \| "license_mit" \| "license_apache" \| "upstream" \| "profile_shine911" \| "profile_zehnm" \| "profile_modhack" }` | `null` or error string (unknown IDs reject; URLs are hardcoded in Rust) |
+| `open_link` | `{ link: "repo" \| "issues" \| "releases" \| "license_mit" \| "license_apache" \| "upstream" \| "profile_shine911" \| "profile_zehnm" \| "profile_modhack" \| "pawnio" }` | `null` or error string (unknown IDs reject; URLs are hardcoded in Rust; `pawnio` = `https://pawnio.eu/`) |
 | `get_setup_status` | — | `SetupStatusDto` (below; cross-platform) |
 | `install_helper_service` | — | `SetupStatusDto` or error string (Windows only; elevated helper `--install-service` via UAC, Linux returns a clear unsupported error) |
+| `get_ui_state` | — | `UiStateDto` (below; tolerates missing/corrupt file as not completed + log) |
+| `complete_onboarding` | — | `UiStateDto` or error string (persists `onboarding_completed: true` for `onboarding_version: 1`) |
 | `quit_app` | — | `null` (starts shared shutdown) |
 
 Event: `state-changed` with the same `StateDto` payload, emitted every ~2s by
@@ -302,6 +382,22 @@ accepted but normalized to `"on"` by core (matching prior tray behavior).
 Capability `capabilities/default.json` grants `core:default` to the `main`
 window (enough for invoke + `event.listen`), verified in P2/P3; app-local
 commands such as `open_link` need no additional capability.
+
+### `UiStateDto` (snake_case JSON, commands `get_ui_state` / `complete_onboarding`)
+
+```json
+{ "onboarding_version": 1, "onboarding_completed": true }
+```
+
+`get_ui_state` loads `ui-state.json` from the platform state directory
+(Windows `%LOCALAPPDATA%\aoostar-rs\ui-state.json`, Linux
+`$XDG_STATE_HOME/aoostar-rs/ui-state.json`): missing file or unreadable path ->
+not completed (read errors logged), corrupt JSON -> not completed and logged,
+`onboarding_version` other than 1 -> not completed (mismatch logged for
+nonzero versions). `complete_onboarding` writes the exact JSON above (creating
+parent dirs) and logs completion; no command accepts a path or file name from
+the webview. The launcher also reads this state at startup to decide whether
+to show the window for first-run onboarding or start hidden in the tray.
 
 ## Windows helper service (A2) and onboarding IPC
 
@@ -434,9 +530,11 @@ verb `runas`, parameters `--install-service`, `lpDirectory` install dir,
 (1223) -> friendly error; nonzero exit -> error; success waits up to 10 s for
 `helper_available` and returns the refreshed `SetupStatusDto` (or a clear
 error). The launcher itself stays `asInvoker`. On Linux/macOS the command
-returns a clear Windows-only error. The existing Svelte UI does not use these
-yet (A2-2 onboarding will); TS types/wrappers are exported in `types.ts`/
-`api.ts`.
+returns a clear Windows-only error. The Svelte UI uses these in onboarding
+Setup, the Logs Diagnostics helper card and the Home helper banner; TS
+types/wrappers are exported in `types.ts`/`api.ts` (`SetupStatusDto`,
+`PawnioState`, `UiStateDto`, `getSetupStatus`, `installHelperService`,
+`getUiState`, `completeOnboarding`).
 
 ## Packaging notes (P4)
 
@@ -510,8 +608,14 @@ Windows): fixed 920x660 viewport with no page scroll on all three tabs in
 English/Vietnamese and dark/light, tab keyboard navigation, Home
 draft/save/discard/error/external state-changed handling, Logs child tiles and
 refresh/auto-follow/internal scroll, About avatars/links/quit dialog,
-`v0.7.1` and `dev-channel` version display, and shared shutdown. Before
-releasing, verify manually:
+`v0.7.1` and `dev-channel` version display, and shared shutdown. P9/A2-2
+onboarding was likewise verified in Linux WebKitGTK on WSL2/WSLg X11: real
+Linux flow (3 steps) and Windows-specific Setup/Ready/Logs/banner states
+through a temporary mock `get_setup_status`/`install_helper_service` harness
+(no real Windows webview/UAC), including UAC cancel, busy/retry, installable
+false, all helper states, PawnIO states/download link, i18n en/vi, dark/light,
+no page scroll per screen, replay, first-run window shown vs completed hidden
+with a mock StatusNotifierWatcher. Before releasing, verify manually:
 
 **KDE Plasma (X11 and Wayland)**
 - [ ] Tray icon appears in the system tray; left-click shows/focuses the
@@ -520,6 +624,17 @@ releasing, verify manually:
       stops all children cleanly; relaunch works.
 - [ ] Closing the window hides it to tray; process and children stay alive;
       left-click/tray reopen shows the same window (unsaved draft preserved).
+- [ ] First run with no `ui-state.json`: window is shown/focused on startup
+      with onboarding; closing during onboarding hides to tray and reopening
+      shows onboarding again; completing onboarding (or Skip setup/Skip
+      onboarding) persists `ui-state.json` and later launches start hidden in
+      the tray. Corrupt ui-state logs and re-shows onboarding.
+- [ ] Onboarding on Linux: Welcome animation/skip/reduced motion → Quick tour
+      (no Setup, Step n of 3, no helper/PawnIO wording) → Ready (LCD/sensors
+      Active + "No extra services needed on this platform") → Open AOOSTAR LCD
+      enters Home; About → Replay welcome & tour replays from Welcome and
+      returns to Home; Logs shows the neutral no-helper note. No page scroll in
+      en/vi, dark/light.
 - [ ] Starting a second `aster-launcher` focuses the existing window and
       exits; only one supervisor/child set exists.
 - [ ] Window is fixed 920x660, non-resizable/non-maximizable; no page scroll
@@ -573,6 +688,25 @@ releasing, verify manually:
       `install_helper_service` elevated UAC flow (cancel friendly error,
       success returns running status, missing helper exe guidance); PawnIO
       detection states.
+- [ ] Publishing onboarding on Windows: first run shows window with Welcome
+      splash (~1.4 s; click/key skip; reduced motion); Setup shows Ready rows,
+      helper chip, **Install helper service** (one UAC prompt, busy/disable
+      double-click, localized cancel/error + retry, Skip for now, guidance when
+      `installable:false`), PawnIO callout (Detected/Not detected/Unknown +
+      **Download PawnIO** opening `https://pawnio.eu/`); Skip setup completes
+      to Home. Quick tour (Back/Skip tour/Next) and Ready honest status
+      (Connected only when helper running + sensors healthy; skipped shows
+      basic mode + PawnIO note; Linux copy not shown on Windows). Top-right
+      Skip onboarding persists/enters Home. No page scroll en/vi dark/light.
+- [ ] Logs Diagnostics helper card on Windows: chip/version/HwBridge/sensors/
+      PawnIO states, Install helper service when not running + installable
+      (UAC cancel/error inline; success updates card/toast), Re-check, missing
+      helper binary guidance, ~3 s refresh while visible/paused hidden. Home
+      amber helper banner appears after onboarding while helper unavailable and
+      hides when running; **Set up** opens Logs. About → Replay welcome & tour
+      replays and persists again; existing Save/Discard/log viewer/links/quit
+      still work. Install helper service from onboarding/Logs on real Windows
+      is still required (mock harness only exercised UI states on Linux).
 - [ ] About external links open in the default browser via absolute
       `explorer.exe` handoff; `open_link` unknown IDs rejected; `open_logs_dir`
       opens LocalAppData logs dir.

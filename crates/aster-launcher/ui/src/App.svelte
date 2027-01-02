@@ -2,7 +2,11 @@
   import { onMount } from 'svelte';
   import type { UnlistenFn } from '@tauri-apps/api/event';
   import {
+    completeOnboarding,
+    getSetupStatus,
     getState,
+    getUiState,
+    installHelperService,
     onStateChanged,
     openLink,
     openLogsDir,
@@ -17,11 +21,14 @@
     Draft,
     DraftChanges,
     LinkId,
+    SetupStatusDto,
     StateDto,
     TabId,
     ToastMessage,
+    UiStateDto,
   } from './lib/types';
   import { t, translate } from './lib/i18n';
+  import { helperChip, needsOnboarding, shouldShowHelperBanner } from './lib/onboarding';
   import Header from './lib/components/Header.svelte';
   import TabBar from './lib/components/TabBar.svelte';
   import ThemesSection from './lib/components/ThemesSection.svelte';
@@ -29,10 +36,12 @@
   import DisplaySection from './lib/components/DisplaySection.svelte';
   import LogsPanel from './lib/components/LogsPanel.svelte';
   import AboutPanel from './lib/components/AboutPanel.svelte';
+  import Onboarding from './lib/components/Onboarding.svelte';
   import Toast from './lib/components/Toast.svelte';
   import ConfirmDialog from './lib/components/ConfirmDialog.svelte';
 
   const LOG_REFRESH_INTERVAL_MS = 4000;
+  const SETUP_REFRESH_INTERVAL_MS = 3000;
 
   let applied = $state<StateDto | null>(null);
   let draft = $state<Draft | null>(null);
@@ -48,9 +57,20 @@
   let toast = $state<ToastMessage | null>(null);
   let confirmQuit = $state(false);
   let quitting = $state(false);
+  let uiState = $state<UiStateDto | null>(null);
+  let setupStatus = $state<SetupStatusDto | null>(null);
+  let setupError = $state<string | null>(null);
+  let setupRefreshing = $state(false);
+  let installingHelper = $state(false);
+  let helperInstallError = $state<string | null>(null);
+  let onboardingActive = $state(false);
+  let completingOnboarding = $state(false);
 
   let toastTimer: number | undefined;
   let logTimer: number | undefined;
+  let setupTimer: number | undefined;
+  let setupSeq = 0;
+  let setupPollInFlight = false;
 
   function draftFromState(state: StateDto): Draft {
     return {
@@ -70,6 +90,15 @@
 
   const dirtyCount = $derived(applied && draft ? countChanges(draft, applied) : 0);
   const dirty = $derived(dirtyCount > 0);
+  const isWindows = $derived((setupStatus?.platform ?? applied?.platform) === 'windows');
+  const onboardingCompleted = $derived(uiState?.onboarding_completed === true);
+  const showHelperBanner = $derived(
+    applied !== null &&
+      onboardingCompleted &&
+      !onboardingActive &&
+      shouldShowHelperBanner(onboardingCompleted, onboardingActive, setupStatus),
+  );
+  const bannerStateKey = $derived(helperChip(setupStatus).labelKey);
 
   function errorMessage(error: unknown): string {
     if (typeof error === 'string') return error;
@@ -133,11 +162,114 @@
     try {
       const state = await getState();
       applyIncoming(state);
+      let nextUiState: UiStateDto = { onboarding_version: 1, onboarding_completed: false };
+      try {
+        nextUiState = await getUiState();
+      } catch {
+        // Fall back to showing onboarding if ui-state can't be read; the
+        // backend already treats missing/corrupt files as not completed.
+      }
+      uiState = nextUiState;
+      try {
+        setupStatus = await getSetupStatus();
+        setupError = null;
+      } catch (error) {
+        setupError = errorMessage(error);
+      }
+      onboardingActive = needsOnboarding(uiState);
     } catch (error) {
       loadError = errorMessage(error);
     } finally {
       loading = false;
     }
+  }
+
+  async function refreshSetup(mode: 'silent' | 'manual' = 'silent') {
+    if (mode === 'manual') {
+      if (setupRefreshing) return;
+      setupRefreshing = true;
+    } else {
+      if (setupPollInFlight || setupRefreshing || installingHelper) return;
+      setupPollInFlight = true;
+    }
+    const seq = ++setupSeq;
+    try {
+      const next = await getSetupStatus();
+      if (seq === setupSeq) {
+        setupStatus = next;
+        setupError = null;
+      }
+    } catch (error) {
+      if (seq === setupSeq) {
+        setupError = errorMessage(error);
+      }
+    } finally {
+      if (mode === 'manual') setupRefreshing = false;
+      else setupPollInFlight = false;
+    }
+  }
+
+  function requestRefreshSetup(manual: boolean) {
+    void refreshSetup(manual ? 'manual' : 'silent');
+  }
+
+  async function installHelper() {
+    if (installingHelper) return;
+    installingHelper = true;
+    helperInstallError = null;
+    let failed = false;
+    try {
+      setupStatus = await installHelperService();
+      setupError = null;
+      showToast('success', translate('toast.helperInstalled'));
+    } catch (error) {
+      helperInstallError = errorMessage(error);
+      failed = true;
+    } finally {
+      installingHelper = false;
+    }
+    if (failed) {
+      void refreshSetup('silent');
+    }
+  }
+
+  async function finishOnboarding() {
+    if (completingOnboarding) return;
+    completingOnboarding = true;
+    try {
+      uiState = await completeOnboarding();
+      onboardingActive = false;
+      activeTab = 'home';
+      helperInstallError = null;
+    } catch (error) {
+      showToast(
+        'error',
+        translate('toast.onboardingSaveFailed', { error: errorMessage(error) }),
+      );
+    } finally {
+      completingOnboarding = false;
+    }
+  }
+
+  function replayOnboarding() {
+    helperInstallError = null;
+    activeTab = 'home';
+    onboardingActive = true;
+    void refreshSetup('silent');
+  }
+
+  function selectTab(tab: TabId) {
+    activeTab = tab;
+    if (tab === 'logs') {
+      void refreshSetup('silent');
+      void refreshLog(true);
+    }
+  }
+
+  function openLogsForSetup() {
+    activeTab = 'logs';
+    void refreshSetup('silent');
+    void refreshLog(true);
   }
 
   async function save() {
@@ -232,6 +364,26 @@
     }, LOG_REFRESH_INTERVAL_MS);
   }
 
+  function shouldPollSetup(): boolean {
+    if (typeof document === 'undefined' || document.hidden) return false;
+    return onboardingActive || activeTab === 'logs';
+  }
+
+  function stopSetupTimer() {
+    if (setupTimer !== undefined) {
+      window.clearInterval(setupTimer);
+      setupTimer = undefined;
+    }
+  }
+
+  function startSetupTimer() {
+    stopSetupTimer();
+    if (!shouldPollSetup()) return;
+    setupTimer = window.setInterval(() => {
+      if (shouldPollSetup()) void refreshSetup('silent');
+    }, SETUP_REFRESH_INTERVAL_MS);
+  }
+
   async function openLogs() {
     if (openingLogs) return;
     openingLogs = true;
@@ -307,9 +459,12 @@
     const handleVisibility = () => {
       if (document.hidden) {
         stopLogTimer();
+        stopSetupTimer();
       } else {
         startLogTimer();
         void refreshLog(true);
+        startSetupTimer();
+        if (shouldPollSetup()) void refreshSetup('silent');
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -320,21 +475,65 @@
       unlisten?.();
       document.removeEventListener('visibilitychange', handleVisibility);
       stopLogTimer();
+      stopSetupTimer();
       clearToastTimer();
     };
+  });
+
+  // Refreshes setup status periodically while onboarding is active or the
+  // Logs tab (Diagnostics) is visible; pauses when the window is hidden.
+  $effect(() => {
+    onboardingActive;
+    activeTab;
+    startSetupTimer();
+    return () => stopSetupTimer();
   });
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <div class="app-shell">
-  {#if applied && draft}
+  {#if onboardingActive && applied}
+    <Onboarding
+      {isWindows}
+      {setupStatus}
+      {setupError}
+      {setupRefreshing}
+      {installingHelper}
+      {helperInstallError}
+      completing={completingOnboarding}
+      onInstallHelper={() => void installHelper()}
+      onRefreshSetup={requestRefreshSetup}
+      onOpenLink={(link) => void openExternalLink(link)}
+      onComplete={() => void finishOnboarding()}
+    />
+  {:else if applied && draft}
     <Header state={applied} />
-    <TabBar active={activeTab} onSelect={(tab) => (activeTab = tab)} />
+    <TabBar active={activeTab} onSelect={selectTab} />
 
     <main class="main">
       {#if activeTab === 'home'}
         <div class="panel panel-home" id="panel-home" role="tabpanel" aria-labelledby="tab-home">
+          {#if showHelperBanner && setupStatus}
+            <div class="helper-banner" role="status">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 2.5 20h19z" />
+                <path d="M12 9v5" />
+                <circle cx="12" cy="17" r=".7" fill="currentColor" />
+              </svg>
+              <span class="helper-banner-text">
+                {$t('home.helperBanner', { state: $t(bannerStateKey) })}
+              </span>
+              <button
+                id="helper-banner-setup"
+                type="button"
+                class="btn small"
+                onclick={openLogsForSetup}
+              >
+                {$t('home.helperBannerAction')}
+              </button>
+            </div>
+          {/if}
           <ThemesSection
             options={applied.theme.options}
             selected={draft.theme}
@@ -399,11 +598,20 @@
           autoRefreshSeconds={LOG_REFRESH_INTERVAL_MS / 1000}
           onRefreshLog={() => void refreshLog(false)}
           onOpenLogs={() => void openLogs()}
+          {setupStatus}
+          {setupError}
+          {setupRefreshing}
+          {installingHelper}
+          {helperInstallError}
+          onRefreshSetup={() => void refreshSetup('manual')}
+          onInstallHelper={() => void installHelper()}
+          onOpenLink={(link) => void openExternalLink(link)}
         />
       {:else}
         <AboutPanel
           onRequestQuit={requestQuit}
           onOpenLink={(link) => void openExternalLink(link)}
+          onReplayOnboarding={replayOnboarding}
         />
       {/if}
     </main>

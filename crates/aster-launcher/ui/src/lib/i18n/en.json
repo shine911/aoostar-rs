@@ -68,7 +68,36 @@
     "logError": "Could not read log: {error}",
     "logEmpty": "No log output yet.",
     "logFooter": "{file} · {time}",
-    "showingLatest": "Showing the latest entries"
+    "showingLatest": "Showing the latest entries",
+    "helper": {
+      "title": "Helper service",
+      "install": "Install helper service",
+      "installing": "Installing…",
+      "recheck": "Re-check",
+      "checking": "Checking…",
+      "checkFailed": "Couldn't check setup status: {error}",
+      "notNeeded": "No helper service needed on this platform.",
+      "descOff": "Optional background service that adds hardware temperatures via PawnIO and LCD recovery after sleep.",
+      "descRunningHealthy": "HwBridge is running and hardware sensors are healthy.",
+      "descRunningStarting": "Service connected — waiting for hardware sensor data.",
+      "descRunningIdle": "Service connected — hardware sensors are idle.",
+      "descOutdated": "The installed service uses an older protocol. Install the helper service again to update it.",
+      "descUnavailable": "The service is running, but the launcher couldn't reach it. Re-check or reinstall the helper service.",
+      "descError": "Couldn't query the helper service. Re-check or reinstall it.",
+      "missingBinary": "Helper executable not found in the install folder. Re-run install.ps1 to restore bin\\aster-helper.exe.",
+      "hwbridgeOn": "HwBridge: running",
+      "hwbridgeOff": "HwBridge: stopped",
+      "sensorsHealthy": "Sensors: healthy",
+      "sensorsWaiting": "Sensors: waiting",
+      "version": "v{version}",
+      "pawnio": "PawnIO: {state}",
+      "pawnioDetected": "Detected",
+      "pawnioNotDetected": "Not detected",
+      "pawnioUnknown": "Unknown",
+      "downloadPawnio": "Download PawnIO",
+      "installedToast": "Helper service installed and running.",
+      "descStatusUnavailable": "Setup status is not available yet. Use Re-check to query the helper service."
+    }
   },
   "about": {
     "authorsTitle": "Authors & contributors",
@@ -90,7 +119,8 @@
     "builtWithLabel": "Built with",
     "thirdParty": "Third-party notices for fonts, .NET libraries and Rust crates ship in the repository.",
     "quitNote": "Quitting stops the LCD and the background helper processes (tray menu also has Quit).",
-    "quit": "Quit application"
+    "quit": "Quit application",
+    "replay": "Replay welcome & tour"
   },
   "quit": {
     "title": "Quit application?",
@@ -106,9 +136,138 @@
     "openLinkFailed": "Couldn't open link: {error}",
     "logFailed": "Couldn't read log: {error}",
     "quitFailed": "Couldn't quit application: {error}",
-    "listenFailed": "Couldn't listen for state updates: {error}"
+    "listenFailed": "Couldn't listen for state updates: {error}",
+    "helperInstalled": "Helper service installed and running.",
+    "onboardingSaveFailed": "Couldn't save onboarding progress: {error}"
   },
   "errors": {
     "loadFailed": "Couldn't load launcher state: {error}"
+  },
+  "onboarding": {
+    "regionLabel": "Welcome & setup",
+    "stepOf": "Step {step} of {total} · {label}",
+    "steps": {
+      "welcome": "Welcome",
+      "setup": "Setup",
+      "tour": "Quick tour",
+      "ready": "Ready"
+    },
+    "skip": {
+      "setup": "Skip setup",
+      "onboarding": "Skip onboarding"
+    },
+    "welcome": {
+      "title": "AOOSTAR LCD",
+      "tagline": "Your secondary display, under control.",
+      "hint": "Click or press any key to skip",
+      "continue": "Continue"
+    },
+    "setup": {
+      "title": "Set up AOOSTAR LCD",
+      "subtitle": "The launcher runs with normal user permissions. The optional helper service runs in the background with Administrator privileges for hardware sensors and sleep recovery.",
+      "readyTitle": "Ready to use",
+      "readyNote": "No extra setup needed",
+      "lcdTitle": "LCD display & themes",
+      "lcdDesc": "asterctl · renders your selected theme on the secondary LCD",
+      "sensorsTitle": "System sensors",
+      "sensorsDesc": "aster-sysinfo · CPU load, memory, disk and network",
+      "readyTag": "Ready",
+      "helperTitle": "Optional helper service",
+      "helperRowTitle": "aster-helper",
+      "helperRowDesc": "One background service · installed once with Administrator approval",
+      "helperDesc": "Adds two features without making the launcher itself run as Administrator:",
+      "featureTemps": "CPU / GPU / motherboard temperatures via PawnIO",
+      "featureSleep": "Recover the LCD after sleep (USB UART reset)",
+      "uacNote": "Asks for Administrator once · can be installed later in Logs → Diagnostics",
+      "install": "Install helper service",
+      "installing": "Installing…",
+      "continue": "Continue",
+      "skipForNow": "Skip for now",
+      "back": "Back",
+      "recheck": "Re-check",
+      "checking": "Checking…",
+      "installedSuccess": "Helper service installed and running.",
+      "notInstallable": "The helper service can't be installed from here because bin\\aster-helper.exe is missing. Re-run install.ps1 to repair the installation.",
+      "statusError": "Couldn't check setup status: {error}",
+      "notConnected": "Status unavailable — check the setup status again."
+    },
+    "pawnio": {
+      "notDetectedTitle": "PawnIO driver",
+      "notDetected": "is required for hardware temperatures — not detected yet.",
+      "detected": "PawnIO detected — hardware temperatures are ready.",
+      "unknown": "Couldn't check for PawnIO. Hardware temperatures need the PawnIO driver.",
+      "download": "Download PawnIO"
+    },
+    "tour": {
+      "title": "How the launcher works",
+      "subtitle": "Three things to know — you can reopen this tour anytime from the About tab.",
+      "trayTitle": "Lives in the tray",
+      "trayDesc": "Left-click the tray icon to open or focus this window. Right-click → Quit. Closing the window hides it to the tray and keeps the LCD running.",
+      "homeTitle": "Home: preview, then Save",
+      "homeDesc": "Pick a theme card to preview, choose refresh interval and display mode, then press Save changes. Changes persist to launcher.toml.",
+      "logsTitle": "Logs & helper status",
+      "logsDesc": "Logs shows each supervised process, the log viewer, and lets you install or repair the helper service later.",
+      "logsTitleNoHelper": "Logs & diagnostics",
+      "logsDescNoHelper": "Logs shows each supervised process, the log viewer and quick access to the logs folder.",
+      "note": "Everything runs as your normal user; only the optional aster-helper service uses Administrator rights, and it is installed only after you approve it.",
+      "noteNoHelper": "Everything runs as your normal user — no Administrator rights or background service are needed.",
+      "skipTour": "Skip tour",
+      "next": "Next",
+      "back": "Back"
+    },
+    "ready": {
+      "title": "You're all set",
+      "subtitle": "Full control of your AOOSTAR LCD — no Administrator prompt when you open the app.",
+      "lcdTitle": "LCD display & themes",
+      "lcdDesc": "asterctl · running as you",
+      "sensorsTitle": "System sensors",
+      "sensorsDesc": "aster-sysinfo · running as you",
+      "active": "Active",
+      "helperTitle": "Hardware sensors & sleep recovery",
+      "helperDescConnected": "aster-helper service · connected",
+      "helperDescPending": "aster-helper service · waiting for sensors",
+      "helperDescOff": "aster-helper service · basic mode",
+      "noHelperNote": "No extra services needed on this platform.",
+      "footerWindows": "You can install or repair the helper service anytime in Logs → Diagnostics.",
+      "footerOther": "You can change settings and inspect logs anytime in Home and Logs.",
+      "open": "Open AOOSTAR LCD",
+      "back": "Back",
+      "pawnioDetected": "PawnIO detected",
+      "pawnioNotDetected": "PawnIO not detected — hardware temperatures need it",
+      "pawnioUnknown": "PawnIO status unknown — hardware temperatures need it"
+    },
+    "stepShort": "Step {step} of {total}"
+  },
+  "helper": {
+    "states": {
+      "running": "Installed · Running",
+      "notInstalled": "Not installed",
+      "stopped": "Stopped",
+      "outdated": "Update required",
+      "unavailable": "Not reachable",
+      "error": "Status error",
+      "starting": "Starting…",
+      "unsupported": "Not supported",
+      "unknown": "Status unavailable"
+    },
+    "ready": {
+      "connected": "Connected",
+      "sensorsPending": "Running · sensors waiting",
+      "notInstalled": "Not installed — basic mode",
+      "stopped": "Stopped — basic mode",
+      "outdated": "Update needed — basic mode",
+      "unavailable": "Not reachable — basic mode",
+      "error": "Status error — basic mode",
+      "starting": "Starting — basic mode",
+      "unknown": "Status unavailable"
+    },
+    "errors": {
+      "cancelled": "Administrator approval was cancelled. You can try again or skip for now.",
+      "failed": "Couldn't install the helper service: {error}"
+    }
+  },
+  "home": {
+    "helperBanner": "Helper service: {state} — hardware sensors & sleep recovery unavailable",
+    "helperBannerAction": "Set up"
   }
 }
