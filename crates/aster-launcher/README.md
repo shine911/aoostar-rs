@@ -9,50 +9,72 @@ replaced).
 
 ## Rust architecture / state ownership
 
-- `src/main.rs` — Tauri builder/event loop. On Windows the first call in
-  `main()` is `install_guard::verify_install_dir()` (before WebView2
-  detection, Tauri, logging or any file write); then WebView2 check, Tauri
-  builder/event loop. Starts the supervisor in `setup` (config load/provision,
-  child specs, `DisplayControl`, watcher threads, Windows power/job wiring),
-  starts the background state-events thread, Linux SIGINT/SIGTERM handler,
-  single-instance plugin and tray.
+- `src/main.rs` — Tauri builder/event loop. Windows `asInvoker` launcher
+  (no elevation, no install guard here); WebView2 check then Tauri builder.
+  Starts the supervisor in `setup` (config provisioning/migration, child specs,
+  `DisplayControl`, watcher threads, Windows power/job wiring + helper
+  `RestartUart` callback), starts the background state-events thread, the
+  Windows helper startup handshake (background thread: `Ping` +
+  `EnsureSensors(refresh)`), Linux SIGINT/SIGTERM handler, single-instance
+  plugin and tray.
 - `src/state.rs` — `LauncherState` managed state (paths/layout, shared specs,
   child handles, watcher join handles, display control, `quit`/`shutting_down`,
-  current theme/refresh atomics, tray availability) and the serde `StateDto`
-  plus validation/tail-log pure helpers. `APP_VERSION` (`"0.7.1"`) is the
-  single static app-version constant emitted as `StateDto.version`; bump it
-  for releases (it is deliberately separate from the `0.1.0` crate version).
+  current theme/refresh atomics, tray availability), the serde `StateDto` plus
+  validation/tail-log pure helpers, and `PlatformLayout` (Linux XDG paths
+  unchanged; Windows install assets in Program Files + writable
+  `%LOCALAPPDATA%\aoostar-rs` config/logs/runtime from
+  `aster-launcher-core::paths::LauncherPaths::windows_from_lookup`). Windows
+  provision/migrate: seed `%LOCALAPPDATA%\aoostar-rs\launcher.toml` from
+  `<install>\launcher.default.toml`, or migrate a readable legacy
+  `<install>\launcher.toml` once (comments preserved, logged). `APP_VERSION`
+  (`"0.7.1"`) is the single static app-version constant emitted as
+  `StateDto.version`; bump it for releases (deliberately separate from the
+  `0.1.0` crate version).
 - `src/commands.rs` — Tauri commands (`get_state`, `set_theme`,
   `set_refresh_time`, `set_display_mode`, `tail_log`, `open_logs_dir`,
-  `open_link`, `quit_app`). Mutations validate, call
-  `aster-launcher-core::actions`, and log failures; on success they emit
-  `state-changed` too. `open_link` accepts only fixed link IDs mapped to
-  hardcoded repository/license/upstream/contributor URLs (`repo`, `issues`,
-  `releases`, `license_mit`, `license_apache`, `upstream`, `profile_shine911`,
+  `open_link`, `get_setup_status`, `install_helper_service`, `quit_app`).
+  Mutations validate, call `aster-launcher-core::actions`, and log failures; on
+  success they emit `state-changed` too. On Windows `set_refresh_time` also
+  calls the helper's `EnsureSensors(new_refresh)` after a successful save.
+  `open_link` accepts only fixed link IDs mapped to hardcoded
+  repository/license/upstream/contributor URLs (`repo`, `issues`, `releases`,
+  `license_mit`, `license_apache`, `upstream`, `profile_shine911`,
   `profile_zehnm`, `profile_modhack`); arbitrary URLs/IDs are rejected and
   logged. Openers are resolved by absolute path: Windows uses
   `GetSystemWindowsDirectoryW() + explorer.exe` for both folders and approved
   links (desktop-shell handoff, no `ShellExecuteW`), Linux/macOS resolve
   absolute `/usr/bin/xdg-open` / `/usr/bin/open` candidates with an
   absolute-PATH fallback; no bare opener is spawned.
-- `src/install_guard.rs` (Windows start-up, `cfg(any(windows, test))`) —
-  refuses elevated startup when the install directory or existing entries are
-  reparse points, have an owner outside Administrators/LocalSystem/
-  TrustedInstaller, or have a DACL granting write/delete/ACL/owner/generic
-  rights to a non-trusted SID. Checks `base_dir`, `bin`, `hwbridge`,
-  `hwbridge\lib`, `cfg`, `fonts`, key executables (current exe,
-  `aster-sysinfo.exe`, `asterctl.exe`, `HwBridge.exe`) and all existing files
-  (`hwbridge\lib\*.dll`, config, ...). Required dirs/files missing is also a
-  refusal. On refusal it shows a native `MessageBoxW` ("AOOSTAR LCD - unsafe
-  installation folder") and exits non-zero before any log/config write. Pure
-  helpers (ACE mask predicate, trusted SID list, required path lists, refusal
-  message) are unit-tested cross-platform; see `docs/windows/privilege-split.md`
-  for the A2 privilege-split research.
+- `src/setup.rs` — `SetupStatusDto`/`PawnioState` and
+  `build_setup_status()` / `install_helper_service()`: probes the helper
+  service (`aster_helper::probe::probe_helper`) + best-effort PawnIO detection
+  (driver file `%SystemRoot%\System32\drivers\PawnIO.sys` and
+  `HKLM\SYSTEM\CurrentControlSet\Services\PawnIO[.sys]` keys; never errors
+  out), and on Windows installs/updates the helper via elevated
+  `ShellExecuteExW(verb="runas")` on the fixed
+  `<install>\bin\aster-helper.exe --install-service` (UAC cancel -> friendly
+  error; waits for exit and polls the refreshed status). Non-Windows returns
+  `helper_state: "unsupported"`, `pawnio_state: "not_applicable"` and a clear
+  error from `install_helper_service`.
+- `src/helper_sync.rs` (Windows) — best-effort helper calls: startup `Ping` +
+  `EnsureSensors`, refresh-save `EnsureSensors`, bounded shutdown
+  `StopSensors`, and the power/stuck-watcher `RestartUart` callback. Missing/
+  stopped/outdated helper logs a clear diagnostic and the app keeps running in
+  basic mode (no auto-install, no admin prompt).
+- `src/install_guard.rs` moved to **`crates/aster-helper/src/guard.rs`** —
+  the elevated helper (`--install-service` and service startup) verifies its
+  own admin-only install directory (reparse points/ancestors, trusted owner
+  SIDs Administrators/LocalSystem/TrustedInstaller, write/delete/ACL/owner/
+  generic-rights ACEs to non-trusted SIDs, missing required dirs/files,
+  recursive per-file checks including `hwbridge\lib\*.dll`). The launcher is
+  `asInvoker` and no longer calls it. See `docs/windows/privilege-split.md`
+  for the A2 design memo.
 - `src/shutdown.rs` — one idempotent `start_shutdown`: `shutting_down.swap`
   guard, `quit = true`, `display.force_off()`, 2 s `QUIT_KILL_GRACE_SECS` grace,
-  `kill_all`, join watcher threads, `app.exit(0)`. Runs on a background thread
-  so the event loop is not frozen. Used by tray Quit, `quit_app`, Linux
-  SIGINT/SIGTERM and the tray-less window-close fallback.
+  `kill_all`, join watcher threads, best-effort bound helper `StopSensors`
+  (Windows), `app.exit(0)`. Runs on a background thread so the event loop is
+  not frozen. Used by tray Quit, `quit_app`, Linux SIGINT/SIGTERM and the
+  tray-less window-close fallback.
 - `src/tray.rs` — Tauri tray icon; menu has only **Quit**; left click
   (`TrayIconEvent::Click` left button, `linux-ksni` on Linux) shows + focuses
   the hidden window. If tray creation fails the error is logged and the window
@@ -63,13 +85,14 @@ name `io.github.shine911.aoostar.SingleInstance`, Windows named mutex/window);
 the old fs2/share-mode locks are gone. Activation shows/focuses the existing
 window and a second launch exits before starting another supervisor.
 
-Windows keeps the `requireAdministrator` manifest (`aster-launcher.manifest`)
-and app icon (`aster-launcher.ico`) via `tauri-build`'s `WindowsAttributes`
-(one resource file, no duplicate manifests). The manifest must keep the
-`Microsoft.Windows.Common-Controls` version `6.0.0.0` dependency alongside
-`requireAdministrator`: Tauri/muda imports `TaskDialogIndirect`, which only
-exists in ComCtl32 v6 (`tauri-build`'s default manifest includes it; dropping
-it causes "Entry Point Not Found: TaskDialogIndirect" at launch).
+Windows keeps the **`asInvoker`** manifest (`aster-launcher.manifest`, no UAC
+at launch) and app icon (`aster-launcher.ico`) via `tauri-build`'s
+`WindowsAttributes` (one resource file, no duplicate manifests). The manifest
+must keep the `Microsoft.Windows.Common-Controls` version `6.0.0.0` dependency:
+Tauri/muda imports `TaskDialogIndirect`, which only exists in ComCtl32 v6
+(`tauri-build`'s default manifest includes it; dropping it causes "Entry Point
+Not Found: TaskDialogIndirect" at launch). The elevated service lives in
+`crates/aster-helper` (`aoostar-helper`, LocalSystem).
 
 ## Frontend (Svelte 5 + TypeScript + Vite)
 
@@ -82,8 +105,8 @@ ui/
   src/main.ts                        mounts App, initializes locale/title
   src/App.svelte                     applied/draft state, save/reset/error logic, log timer
   src/app.css                        design tokens (dark + light prefers-color-scheme), layout
-  src/lib/api.ts                     typed invoke/listen wrappers (incl. openLink)
-  src/lib/types.ts                   StateDto / Draft / TabId / command result types
+  src/lib/api.ts                     typed invoke/listen wrappers (incl. openLink, getSetupStatus, installHelperService)
+  src/lib/types.ts                   StateDto / Draft / TabId / SetupStatusDto / command result types
   src/lib/labels.ts                  localized theme/display label helpers + backend fallback
   src/lib/version.ts                 formatAppVersion() — `v<version>` or `dev-channel` fallback
   src/lib/i18n/                      en.json, vi.json, index.ts (locale store + $t helper)
@@ -251,6 +274,12 @@ serve the bundled `ui/dist`. `ui/dist/` and `ui/node_modules/` are gitignored
 }
 ```
 
+On Windows the same DTO reports `paths.config` as
+`%LOCALAPPDATA%\\aoostar-rs\\launcher.toml` and `paths.logs` as
+`%LOCALAPPDATA%\\aoostar-rs\\logs`; `children` contains only the two
+launcher-supervised processes (`aster-sysinfo`, `asterctl`) — helper/HwBridge
+state is exposed by `get_setup_status` instead of a synthetic child entry.
+
 Commands (typed wrappers in `ui/src/lib/api.ts`):
 
 | Command | Args | Result |
@@ -262,6 +291,8 @@ Commands (typed wrappers in `ui/src/lib/api.ts`):
 | `tail_log` | `{ lines: u32 }` | `string[]` (max 200 lines, last 512 KiB scanned) |
 | `open_logs_dir` | — | `null` or error string |
 | `open_link` | `{ link: "repo" \| "issues" \| "releases" \| "license_mit" \| "license_apache" \| "upstream" \| "profile_shine911" \| "profile_zehnm" \| "profile_modhack" }` | `null` or error string (unknown IDs reject; URLs are hardcoded in Rust) |
+| `get_setup_status` | — | `SetupStatusDto` (below; cross-platform) |
+| `install_helper_service` | — | `SetupStatusDto` or error string (Windows only; elevated helper `--install-service` via UAC, Linux returns a clear unsupported error) |
 | `quit_app` | — | `null` (starts shared shutdown) |
 
 Event: `state-changed` with the same `StateDto` payload, emitted every ~2s by
@@ -271,6 +302,141 @@ accepted but normalized to `"on"` by core (matching prior tray behavior).
 Capability `capabilities/default.json` grants `core:default` to the `main`
 window (enough for invoke + `event.listen`), verified in P2/P3; app-local
 commands such as `open_link` need no additional capability.
+
+## Windows helper service (A2) and onboarding IPC
+
+`crates/aster-helper` (lib `aster_helper` + bin `aster-helper.exe`) is a
+LocalSystem Windows service (service name `aoostar-helper`, display name
+`AOOSTAR LCD Helper`, auto-start, recovery restart 5s/15s/60s, binary path
+`<install>\bin\aster-helper.exe`, log
+`%ProgramData%\aoostar-rs\logs\aster-helper.log`). It owns:
+HwBridge lifecycle (fixed absolute
+`<install>\hwbridge\HwBridge.exe --shm-global <refresh>`, cwd = admin-only
+`hwbridge\`, sanitized env `SystemRoot`/`windir`/`PATH`, `CreateProcessW` via
+std no shell, kill-on-close job object, supervised restarts, log
+`%ProgramData%\aoostar-rs\logs\hwbridge.log`) and fixed AOOSTAR USB UART PnP
+recovery (reuses `aster_launcher_core::device::restart_uart`).
+
+- CLI: `aster-helper --install-service` (elevated; runs the helper guard,
+  idempotent stop/reconfigure/start, sets failure actions),
+  `aster-helper --uninstall-service` (elevated idempotent stop/delete),
+  otherwise the SCM dispatcher entrypoint. Linux builds a stub CLI returning a
+  clear Windows-only error (tests still run protocol/guard helpers).
+- Shared memory: the service creates `Global\AOOSTAR_HW_STATS_SC` (128 KiB,
+  two-slot layout) with SDDL `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;IU)`
+  (`aster_helper::HELPER_SHM_SDDL`: SYSTEM/Administrators full, Interactive
+  Users read-only) before spawning HwBridge. HwBridge writes slot 0 via
+  `--shm-global`; `asterctl --shm` opens that global mapping read-only
+  (`SharedMemoryProvider` on Windows) and still opens the per-session
+  `AOOSTAR_HW_STATS` region for `aster-sysinfo` slot 1. Linux is unchanged
+  (single POSIX region).
+- Pipe `\\.\pipe\aoostar-helper`, message mode, async (overlapped) server,
+  SDDL `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)` (`PIPE_SDDL`: SYSTEM/
+  Administrators full, Interactive Users read+write; no WRITE_DAC/WRITE_OWNER).
+  Each client is validated: `GetNamedPipeClientProcessId` +
+  `ProcessIdToSessionId` rejects session 0/non-interactive clients;
+  `QueryFullProcessImageNameW` + canonical path comparison requires the
+  installed `<install>\aster-launcher.exe`. Requests are single JSON messages
+  <= 4096 bytes, validated (`protocol_version == 1`, fixed action enum,
+  refresh allowlist), rate-limited to 60 requests/10 s; malformed/oversized/
+  unknown actions are rejected. No path/URL/command line/extra argument is
+  accepted.
+
+### Helper pipe JSON protocol (A2-2 uses the DTO/commands below; direct pipe is internal)
+
+Request (`protocol_version` must be 1; `action` is snake_case):
+
+```json
+{"protocol_version":1,"action":"ping"}
+{"protocol_version":1,"action":"get_status"}
+{"protocol_version":1,"action":"ensure_sensors","refresh_secs":5}
+{"protocol_version":1,"action":"stop_sensors"}
+{"protocol_version":1,"action":"restart_uart"}
+```
+
+`ensure_sensors.refresh_secs` accepts only `2`, `5`, `10`, `30`. Response:
+
+```json
+{
+  "ok": true,
+  "error": null,
+  "status": {
+    "protocol_version": 1,
+    "helper_version": "0.1.0",
+    "hwbridge_running": true,
+    "sensors_healthy": true,
+    "sensors_refresh_secs": 5,
+    "sensors_requested": true,
+    "uart_recovery_available": true,
+    "last_error": null
+  }
+}
+```
+
+- `ping` / `get_status` return the current status.
+- `ensure_sensors`: starts HwBridge if not running, restarts it if
+  `refresh_secs` changed, otherwise leaves it running; `sensors_requested` is
+  set true and unexpected HwBridge exits are restarted after 2 s (5 s after a
+  failed start). Invalid refresh -> `ok:false`.
+- `stop_sensors`: stops/kills HwBridge, clears `sensors_requested`/refresh.
+- `restart_uart`: runs the fixed VID/PID PnP reset/remove+rescan ladder;
+  `ok:false` on failure with `error`.
+- `sensors_healthy` = HwBridge process running AND slot 0 has a fresh
+  `HWS1` v1 header (even nonzero sequence, timestamp within 60 s).
+- `uart_recovery_available` = true on the Windows helper.
+
+### `SetupStatusDto` (snake_case JSON, commands `get_setup_status` / `install_helper_service`)
+
+```json
+{
+  "platform": "windows",
+  "helper_state": "running",
+  "helper_available": true,
+  "helper_version": "0.1.0",
+  "protocol_version": 1,
+  "hwbridge_running": true,
+  "sensors_healthy": true,
+  "uart_recovery_available": true,
+  "pawnio_state": "detected",
+  "installable": true,
+  "service_name": "aoostar-helper",
+  "reasons": []
+}
+```
+
+Field semantics:
+- `platform`: `windows` / `linux` / `macos` (`std::env::consts::OS`).
+- `helper_state`: `unsupported` (non-Windows), `not_installed` (SCM service
+  absent), `stopped` (service registered + stopped), `installed` (service
+  registered in a transitional start/stop-pending state), `running` (service
+  running + compatible `GetStatus` handshake; `helper_available: true`),
+  `outdated` (service reachable but protocol/version mismatch; update via
+  `install.ps1`), `unavailable` (service running but pipe unreachable/rejected
+  or invalid response), `error` (SCM query failed).
+- `helper_available`: true only for `running` with compatible protocol.
+  `helper_version`/`protocol_version`: from the helper status when reachable
+  (null otherwise).
+- `hwbridge_running` / `sensors_healthy`: from helper status; false when
+  unavailable/unsupported.
+- `uart_recovery_available`: helper status capability; false when unavailable/
+  unsupported.
+- `pawnio_state`: `detected` | `not_detected` | `unknown` |
+  `not_applicable` (best-effort driver-file + service-registry-key check; never
+  errors out).
+- `installable`: Windows and `<install>\bin\aster-helper.exe` exists.
+- `service_name`: `"aoostar-helper"` on Windows, null elsewhere.
+- `reasons`: concise diagnostics for non-running/outdated/unavailable states.
+
+`install_helper_service` (Windows): locates `bin\aster-helper.exe` (missing ->
+error guiding to run `install.ps1`), runs it elevated with `ShellExecuteExW`
+verb `runas`, parameters `--install-service`, `lpDirectory` install dir,
+`SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI`, hidden window; UAC cancel
+(1223) -> friendly error; nonzero exit -> error; success waits up to 10 s for
+`helper_available` and returns the refreshed `SetupStatusDto` (or a clear
+error). The launcher itself stays `asInvoker`. On Linux/macOS the command
+returns a clear Windows-only error. The existing Svelte UI does not use these
+yet (A2-2 onboarding will); TS types/wrappers are exported in `types.ts`/
+`api.ts`.
 
 ## Packaging notes (P4)
 
@@ -285,20 +451,28 @@ commands such as `open_link` need no additional capability.
   exits with code 1 before Tauri starts. The fixed-version runtime is not
   bundled (~150 MB+ tradeoff); the shared Evergreen runtime is updated by
   Microsoft and smaller to distribute.
-- `windows/install.ps1` (elevated) installs/updates the portable tree under
-  `C:\Program Files\AOOSTAR LCD` by default, refuses when
-  `aster-launcher.exe` is running, preserves `launcher.toml` and `logs\` on
-  updates, ensures `cfg\sensors`, locks the ACL/owner using well-known SIDs
-  (SYSTEM/Administrators full control, Users read+execute) with `icacls`, and
-  verifies the ACL/owner on every item. `-NoLaunch` skips starting the app.
-- `windows/package-dist.ps1` checks that `ui/dist/index.html` exists, keeps the
-  portable layout (`aster-launcher.exe`, `install.ps1`, `bin\`, `hwbridge\`,
-  `cfg\`, `fonts\`, `launcher.toml`) and preserves an existing
+- `windows/install.ps1` (elevated) installs/updates/uninstalls AOOSTAR LCD:
+  copies the immutable tree under `C:\Program Files\AOOSTAR LCD` by default
+  (no mutable `launcher.toml`/logs in Program Files; ships
+  `launcher.default.toml`), stops an existing `aoostar-helper`, refuses while
+  `aster-launcher.exe` is running, migrates old A1 `<Destination>\launcher.toml`
+  and `logs\` to the invoking user's `%LOCALAPPDATA%\aoostar-rs`, locks the
+  ACL/owner using well-known SIDs (SYSTEM/Administrators full control, Users
+  read+execute) with `icacls`, resets children to inherit and verifies every
+  item, then runs `bin\aster-helper.exe --install-service` and verifies the
+  service is running unless `-NoService`. `-NoLaunch` skips starting the app;
+  launching uses `explorer.exe "<path>"` handoff (normal user, no extra UAC).
+  `-Uninstall` stops/deletes the service and removes Program Files while
+  keeping `%LOCALAPPDATA%\aoostar-rs`.
+- `windows/package-dist.ps1` checks that `ui/dist/index.html` exists and
+  assembles `dist\` with `aster-launcher.exe`, `install.ps1`,
+  `bin\aster-helper.exe`, `bin\aster-sysinfo.exe`, `bin\asterctl.exe`,
+  `hwbridge\`, `cfg\`, `fonts\`, `launcher.default.toml` — no mutable
   `launcher.toml`/`logs\`. The Tauri frontend is embedded in
-  `aster-launcher.exe`, so no web assets are copied. `requireAdministrator`
-  remains embedded via `build.rs` (`tauri-build` `WindowsAttributes` with
-  `aster-launcher.manifest` + `aster-launcher.ico`); the startup guard runs
-  before `webview2::ensure_available()`.
+  `aster-launcher.exe`, so no web assets are copied; the **`asInvoker`**
+  manifest is embedded via `build.rs` (`aster-launcher.ico`). The privileged
+  helper service is what runs as LocalSystem; its `guard.rs` runs before
+  `--install-service`/service startup.
 - `release-windows.yml` (and `build.yml`) set up Node 24, run `npm ci` /
   `npm run build` in `crates/aster-launcher/ui` before cargo; the Windows
   build/package scripts still need manual verification on real Windows (see
@@ -368,28 +542,44 @@ releasing, verify manually:
 - [ ] Dark and light system themes render correctly; blank window workaround
       on NVIDIA Wayland if needed.
 
-**Windows 10/11**
+**Windows 10/11 (A2 privilege split — see `docs/windows/README.md` for the full checklist)**
 - [ ] Build/package with Node 20+ (`npm ci && npm run build` before
-      `cargo build --release`, then `hwbridge\build.ps1`,
-      `windows\package-dist.ps1`); verify `dist\` includes `install.ps1`, and
-      the dist layout, preserved `launcher.toml`/logs and manifest (UAC prompt).
+      `cargo build --release --bins` which now includes `aster-helper.exe`,
+      then `hwbridge\build.ps1`, `windows\package-dist.ps1`); verify `dist\`
+      includes `install.ps1`, `bin\aster-helper.exe` and
+      `launcher.default.toml`, no `launcher.toml`/`logs`, and the manifest is
+      `asInvoker` (no UAC at launch).
 - [ ] Run `dist\install.ps1` elevated on real Windows: refuses non-elevated
-      and while the launcher is running; copies to Program Files preserving
-      config/logs; ACL/owner verification passes (`icacls` shows SYSTEM +
-      Administrators full, Users read/execute, owner Administrators).
-- [ ] Startup guard on real Windows: launches from Program Files; refuses
-      (native "unsafe installation folder" message box, non-zero exit) when
-      copied to/run from a user-writable folder such as Downloads/Desktop, or
-      when a file/subfolder has a non-admin write ACE/per-file ACE, an
-      untrusted owner or a reparse point; refusal writes no log/config.
-- [ ] About external links open in the default browser de-elevated using the
-      absolute `System32`-adjacent `explorer.exe` path (no ShellExecuteW);
-      `open_link` unknown IDs are rejected and logged; `open_logs_dir` still
-      works.
+      and while the launcher is running; stops existing service; copies to
+      Program Files (no user state), migrates old A1 launcher.toml/logs to
+      LocalAppData; ACL/owner verification passes; `-NoService`, `-NoLaunch`,
+      `-Uninstall` work; then runs `bin\aster-helper.exe --install-service`
+      and `Get-Service aoostar-helper` is Running.
+- [ ] Helper startup guard on real Windows: `--install-service`/service
+      startup pass in Program Files; refuse (nonzero/error log) in a
+      user-writable folder or with unsafe owner/DACL/reparse point/missing
+      required files.
+- [ ] Launcher runs as normal user (no UAC; not elevated): tray, close-to-tray,
+      second launch, UI tabs/Save/Reset/errors/log tail. State is in
+      `%LOCALAPPDATA%\aoostar-rs` (`launcher.toml`, `logs\`, `runtime\`);
+      fresh default seeding and old A1 config migration log correctly.
+- [ ] Helper pipe/global shm: `\\.\pipe\aoostar-helper` DACL + session/
+      executable validation; `Global\AOOSTAR_HW_STATS_SC` SYSTEM/Admins full +
+      Interactive Users read-only; HwBridge runs as LocalSystem child of the
+      helper with `--shm-global`, sensors visible to asterctl; startup
+      Ping+EnsureSensors, refresh-save EnsureSensors, Quit StopSensors bounded;
+      helper absent/stopped/outdated -> basic mode runs and logs diagnostics.
+- [ ] `get_setup_status` DTO fields/`helper_state` semantics and
+      `install_helper_service` elevated UAC flow (cancel friendly error,
+      success returns running status, missing helper exe guidance); PawnIO
+      detection states.
+- [ ] About external links open in the default browser via absolute
+      `explorer.exe` handoff; `open_link` unknown IDs rejected; `open_logs_dir`
+      opens LocalAppData logs dir.
 - [ ] Missing-WebView2 dialog appears with download URL and exit code 1 on a
       machine/VM without the runtime; normal startup works when installed.
-- [ ] Tray left-click shows/focuses, tray right-click only Quit, close hides,
-      second launch focuses existing window, UI tabs/Save/Reset/errors/log
-      tail/About links (default browser)/quit all work elevated.
-- [ ] Sleep/resume blanks then re-enumerates the UART; HwBridge sensors show
-      healthy status; Quit blanks LCD and leaves no orphaned children.
+- [ ] Sleep/resume blanks LCD, helper `RestartUart` re-enumerates the UART and
+      children respawn; helper unavailable skips PnP with clear log while soft
+      re-init still runs; `uart.stuck` escalation goes via helper; HwBridge
+      sensors show healthy status; Quit blanks LCD and leaves no orphaned
+      launcher children/HwBridge.

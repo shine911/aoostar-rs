@@ -53,8 +53,18 @@ pub use slot::{SlotSnapshot, SlotUpdate};
 
 // === Protocol constants (must match hwbridge/HwBridge.cs) ===
 
-/// Name of the shared memory region (Windows named file mapping / POSIX shm).
+/// Name of the shared memory region (Windows named file mapping / POSIX shm)
+/// used by user-mode producers (`aster-sysinfo` slot 1; legacy `HwBridge --shm`
+/// slot 0).
 pub const REGION_NAME: &str = "AOOSTAR_HW_STATS";
+
+/// Windows global shared-memory region owned by the LocalSystem
+/// `aoostar-helper` service for HwBridge (slot 0). The service creates it
+/// with an explicit DACL (SYSTEM/Administrators full, Interactive Users read)
+/// so the session-0 HwBridge writer and the interactive `asterctl` reader can
+/// exchange data without making the mapping user-writable. Never used on
+/// POSIX.
+pub const HELPER_REGION_NAME: &str = "Global\\AOOSTAR_HW_STATS_SC";
 
 /// Total region size: two producer slots.
 pub const REGION_SIZE: usize = 2 * SLOT_SIZE;

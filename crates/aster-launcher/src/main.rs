@@ -5,8 +5,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod commands;
-#[cfg(any(windows, test))]
-mod install_guard;
+#[cfg(windows)]
+mod helper_sync;
+mod setup;
 mod shutdown;
 mod state;
 mod tray;
@@ -27,14 +28,6 @@ use std::time::Duration;
 use tauri::{Manager, WindowEvent};
 
 fn main() {
-    // Must run before WebView2 checks, Tauri setup, logging or config writes:
-    // refuse to run elevated from an installation folder that non-admins can
-    // modify.
-    #[cfg(windows)]
-    if !install_guard::verify_install_dir() {
-        std::process::exit(1);
-    }
-
     #[cfg(windows)]
     if !webview2::ensure_available() {
         std::process::exit(1);
@@ -67,6 +60,8 @@ fn main() {
             commands::tail_log,
             commands::open_logs_dir,
             commands::open_link,
+            commands::get_setup_status,
+            commands::install_helper_service,
             commands::quit_app,
         ])
         .setup(|app| {
@@ -148,6 +143,8 @@ fn setup_supervisor(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     let specs: Arc<Mutex<Vec<process::ChildSpec>>> = Arc::new(Mutex::new(layout.build_specs(&cfg)));
     let current_refresh = Arc::new(AtomicU16::new(cfg.sysinfo_refresh_effective()));
     let current_theme = Arc::new(AtomicU16::new(cfg.theme.unwrap_or(0)));
+    #[cfg(windows)]
+    let initial_hwbridge_refresh = cfg.hwbridge_refresh_effective();
 
     let display = display::DisplayControl::new(
         cfg.display_mode_effective(),
@@ -180,17 +177,24 @@ fn setup_supervisor(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     }
 
     // Power monitor on Windows: blanks the LCD and kills children on sleep,
-    // re-enumerates the UART and respawns after wake. Daemon thread.
+    // asks the helper service to re-enumerate the UART and respawns after
+    // wake. Daemon thread.
     #[cfg(windows)]
-    let _power_thread = power::start(
-        suspended.clone(),
-        Arc::new(handles.clone()),
-        display.clone(),
-        cfg.restart_uart_on_resume,
-        layout.stuck_file(),
-        quit.clone(),
-        log_path.clone(),
-    );
+    let _power_thread = {
+        let restart_log = log_path.clone();
+        let restart_uart: power::UartRestartFn =
+            Arc::new(move || crate::helper_sync::request_restart_uart(&restart_log));
+        power::start(
+            suspended.clone(),
+            Arc::new(handles.clone()),
+            display.clone(),
+            cfg.restart_uart_on_resume,
+            layout.stuck_file(),
+            quit.clone(),
+            log_path.clone(),
+            restart_uart,
+        )
+    };
 
     logging::append_line(
         &log_path,
@@ -215,6 +219,9 @@ fn setup_supervisor(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
         current_theme,
         tray_available: AtomicBool::new(false),
     });
+
+    #[cfg(windows)]
+    crate::helper_sync::startup_ensure(initial_hwbridge_refresh, &log_path);
 
     #[cfg(target_os = "linux")]
     start_signal_handler(app.handle().clone(), log_path.clone());

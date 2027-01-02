@@ -13,7 +13,7 @@
 
 pub mod actions;
 pub mod config;
-mod device;
+pub mod device;
 pub mod display;
 pub mod job;
 pub mod logging;

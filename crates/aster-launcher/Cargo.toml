@@ -18,6 +18,7 @@ default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
+aster-helper = { path = "../aster-helper" }
 aster-launcher-core = { path = "../aster-launcher-core" }
 serde = { version = "1.0.219", features = ["derive"] }
 tauri = { version = "2.13.0", features = ["tray-icon", "image-png", "linux-ksni"] }
@@ -34,14 +35,13 @@ tempfile = "3"
 signal-hook = "0.3"
 
 [target."cfg(windows)".dependencies]
-# Startup WebView2 Evergreen runtime check (MessageBox fallback).
+# WebView2 check, opener resolution, elevation (ShellExecuteExW) and PawnIO probe.
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Security_Authorization",
-    "Win32_Storage_FileSystem",
     "Win32_System_Registry",
     "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

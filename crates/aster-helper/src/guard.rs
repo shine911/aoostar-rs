@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! Windows startup guard for the elevated launcher installation directory.
+//! Install-directory guard for the elevated Windows helper service.
 //!
-//! `aster-launcher.exe` runs elevated (`requireAdministrator`), so it must not
-//! load code or configuration from a directory that non-administrators can
-//! modify. This module runs at the very start of `main()` — before WebView2
-//! detection, Tauri, logging, or any config/file write — and refuses to start
-//! (with a native message box, exit code 1) when the installation directory:
+//! `aster-helper.exe` runs as LocalSystem (and `--install-service` runs
+//! elevated), so it must not load code or configuration from a directory that
+//! non-administrators can modify. The guard is called by `--install-service`
+//! and at service startup before any HwBridge/sensor action; the interactive
+//! `aster-launcher.exe` is now `asInvoker` and no longer uses it. It refuses
+//! to run when the installation directory:
 //!
 //! - is or contains a symlink/junction/reparse point,
 //! - is owned by anything other than Administrators, LocalSystem or
@@ -18,7 +19,7 @@
 //! subdirectories/executables must exist. Unix builds skip the Win32 checks;
 //! the pure helpers are compiled and unit-tested on all platforms.
 
-#![cfg_attr(windows, allow(unsafe_code))]
+#![allow(unsafe_code)]
 
 use std::path::{Path, PathBuf};
 
@@ -69,6 +70,8 @@ pub const REQUIRED_DIRS: &[&[&str]] = &[
 /// Required executables relative to the installation directory (the running
 /// executable itself is checked separately via `current_exe`).
 pub const REQUIRED_FILES: &[&[&str]] = &[
+    &["aster-launcher.exe"],
+    &["bin", "aster-helper.exe"],
     &["bin", "aster-sysinfo.exe"],
     &["bin", "asterctl.exe"],
     &["hwbridge", "HwBridge.exe"],
@@ -92,11 +95,10 @@ pub fn join_parts(base: &Path, parts: &[&str]) -> PathBuf {
 
 pub fn refusal_message(reason: &str) -> String {
     format!(
-        "AOOSTAR LCD refused to start because this installation folder is not protected from \
-non-administrators.\n\n{reason}\n\nAOOSTAR LCD runs elevated and must be installed in an \
+        "AOOSTAR LCD refused to run the privileged helper from an installation folder that is not \
+protected from non-administrators.\n\n{reason}\n\nThe helper service runs as LocalSystem and must be installed in an \
 administrator-only folder such as C:\\Program Files\\AOOSTAR LCD. Run install.ps1 from the \
-extracted zip instead of starting the launcher from Downloads, Desktop or another \
-user-writable folder."
+extracted zip; do not run the helper from Downloads, Desktop or another user-writable folder."
     )
 }
 
@@ -119,9 +121,6 @@ mod win {
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, GetFileAttributesW,
         INVALID_FILE_ATTRIBUTES,
-    };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
     };
 
     const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
@@ -467,34 +466,18 @@ mod win {
         Ok(())
     }
 
-    fn show_refusal_dialog(reason: &str) {
-        let text_w = wide_str(&refusal_message(reason));
-        let caption_w = wide_str(REFUSAL_TITLE);
-        // SAFETY: both strings are valid NUL-terminated UTF-16; a null owner
-        // window is allowed and MB_OK/ICONERROR/SETFOREGROUND is valid.
-        unsafe {
-            MessageBoxW(
-                std::ptr::null_mut(),
-                text_w.as_ptr(),
-                caption_w.as_ptr(),
-                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
-            );
-        }
-    }
-
-    pub fn verify_install_dir() -> bool {
-        match check_install_dir() {
-            Ok(()) => true,
-            Err(reason) => {
-                show_refusal_dialog(&reason);
-                false
-            }
-        }
+    pub fn verify_install_dir() -> Result<(), String> {
+        check_install_dir()
     }
 }
 
 #[cfg(windows)]
 pub use win::verify_install_dir;
+
+#[cfg(not(windows))]
+pub fn verify_install_dir() -> Result<(), String> {
+    Err("the AOOSTAR LCD helper install-directory guard is Windows-only".to_string())
+}
 
 #[cfg(test)]
 mod tests {
@@ -562,6 +545,8 @@ mod tests {
             .map(|parts| join_parts(base, parts))
             .collect();
         for parts in [
+            &["aster-launcher.exe"][..],
+            &["bin", "aster-helper.exe"][..],
             &["bin", "aster-sysinfo.exe"][..],
             &["bin", "asterctl.exe"][..],
             &["hwbridge", "HwBridge.exe"][..],
@@ -581,6 +566,7 @@ mod tests {
         assert!(message.contains("C:\\Program Files\\AOOSTAR LCD"));
         assert!(message.contains("install.ps1"));
         assert!(message.contains("user-writable"));
+        assert!(message.contains("LocalSystem"));
         assert_eq!(REFUSAL_TITLE, "AOOSTAR LCD - unsafe installation folder");
     }
 }

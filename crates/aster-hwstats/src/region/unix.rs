@@ -30,6 +30,7 @@ pub struct Mapping {
     len: usize,
     name: CString,
     unlink_on_drop: bool,
+    writable: bool,
 }
 
 // The mapping is valid across threads; access is serialized by the caller.
@@ -41,6 +42,33 @@ impl Mapping {
     /// module docs).
     pub fn open(name: &str, size: usize) -> Result<Self, Error> {
         Self::open_inner(name, size, false)
+    }
+
+    /// Opens an existing POSIX shm object read-only; never creates it.
+    pub fn open_existing(name: &str, size: usize) -> Result<Self, Error> {
+        let mut full = String::with_capacity(name.len() + 1);
+        full.push('/');
+        full.push_str(name);
+        let cname = CString::new(full).map_err(|_| Error::InvalidName)?;
+        // SAFETY: `cname` is a valid C string.
+        let fd = unsafe { libc::shm_open(cname.as_ptr(), libc::O_RDONLY, 0) };
+        if fd < 0 {
+            return Err(Error::os(io::Error::last_os_error()));
+        }
+        // SAFETY: `fd` is a valid shm descriptor with `size` bytes.
+        let ptr = unsafe { libc::mmap(std::ptr::null_mut(), size, PROT_READ, MAP_SHARED, fd, 0) };
+        // SAFETY: `fd` is open.
+        unsafe { libc::close(fd) };
+        if ptr == MAP_FAILED {
+            return Err(Error::os(io::Error::last_os_error()));
+        }
+        Ok(Self {
+            ptr: ptr.cast::<u8>(),
+            len: size,
+            name: cname,
+            unlink_on_drop: false,
+            writable: false,
+        })
     }
 
     /// Like [`Mapping::open`], but unlinks the name on drop if this call
@@ -121,6 +149,7 @@ impl Mapping {
             len: size,
             name: cname,
             unlink_on_drop: created && unlink_if_created,
+            writable: true,
         })
     }
 
@@ -130,9 +159,14 @@ impl Mapping {
     }
 
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
-        // SAFETY: `ptr`/`len` describe a valid mapping exclusively borrowed
-        // here (mutable borrow of `self`).
+        debug_assert!(self.writable);
+        // SAFETY: `ptr`/`len` describe a valid, writable mapping exclusively
+        // borrowed here (mutable borrow of `self`).
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+
+    pub fn is_writable(&self) -> bool {
+        self.writable
     }
 }
 

@@ -41,13 +41,21 @@ unsafe extern "system" {
     ) -> *mut c_void;
     fn UnmapViewOfFile(lp_base_address: *const c_void) -> i32;
     fn CloseHandle(h_object: Handle) -> i32;
+    fn OpenFileMappingW(
+        dw_desired_access: u32,
+        b_inherit_handle: i32,
+        lp_name: *const u16,
+    ) -> Handle;
 }
+
+const FILE_MAP_READ: u32 = 0x0004;
 
 /// A mapped view of the shared region.
 pub struct Mapping {
     handle: Handle,
     ptr: *mut u8,
     len: usize,
+    writable: bool,
 }
 
 // The mapping is valid across threads; access is serialized by the caller.
@@ -89,6 +97,32 @@ impl Mapping {
             handle,
             ptr: ptr.cast::<u8>(),
             len: size,
+            writable: true,
+        })
+    }
+
+    /// Opens an existing mapping read-only; never creates one.
+    pub fn open_existing(name: &str, size: usize) -> Result<Self, Error> {
+        let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: valid NUL-terminated UTF-16 name; no inheritance.
+        let handle = unsafe { OpenFileMappingW(FILE_MAP_READ, 0, wide.as_ptr()) };
+        if handle.is_null() {
+            return Err(Error::os(io::Error::last_os_error()));
+        }
+        // SAFETY: `handle` is a valid file mapping handle returned above and
+        // we only requested FILE_MAP_READ.
+        let ptr = unsafe { MapViewOfFile(handle, FILE_MAP_READ, 0, 0, size) };
+        if ptr.is_null() {
+            let err = io::Error::last_os_error();
+            // SAFETY: `handle` is still valid here.
+            unsafe { CloseHandle(handle) };
+            return Err(Error::os(err));
+        }
+        Ok(Self {
+            handle,
+            ptr: ptr.cast::<u8>(),
+            len: size,
+            writable: false,
         })
     }
 
@@ -105,9 +139,14 @@ impl Mapping {
     }
 
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
-        // SAFETY: `ptr`/`len` describe a valid mapping exclusively borrowed
-        // here (mutable borrow of `self`).
+        debug_assert!(self.writable);
+        // SAFETY: `ptr`/`len` describe a valid, writable mapping exclusively
+        // borrowed here (mutable borrow of `self`).
         unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+    }
+
+    pub fn is_writable(&self) -> bool {
+        self.writable
     }
 }
 

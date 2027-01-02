@@ -89,6 +89,8 @@ pub fn set_refresh_time(
         return Err(message);
     }
     log_ipc(state.inner(), &format!("refresh_time set to {secs}s"));
+    #[cfg(windows)]
+    crate::helper_sync::ensure_sensors_on_refresh(secs, &state.log_path);
     let dto = build_state_dto(state.inner());
     let _ = app.emit(STATE_EVENT, &dto);
     Ok(dto)
@@ -135,6 +137,23 @@ pub fn tail_log(state: State<'_, LauncherState>, lines: u32) -> Result<Vec<Strin
 pub fn open_logs_dir(state: State<'_, LauncherState>) -> Result<(), String> {
     open_directory(&state.logs_dir).inspect_err(|err| {
         log_ipc(state.inner(), &format!("open_logs_dir failed: {err}"));
+    })
+}
+
+#[tauri::command]
+pub fn get_setup_status(state: State<'_, LauncherState>) -> crate::setup::SetupStatusDto {
+    crate::setup::build_setup_status(state.layout.assets_dir())
+}
+
+#[tauri::command]
+pub fn install_helper_service(
+    state: State<'_, LauncherState>,
+) -> Result<crate::setup::SetupStatusDto, String> {
+    crate::setup::install_helper_service(state.layout.assets_dir()).inspect_err(|err| {
+        log_ipc(
+            state.inner(),
+            &format!("install_helper_service failed: {err}"),
+        );
     })
 }
 

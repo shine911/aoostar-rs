@@ -43,7 +43,7 @@
 /// blanks the LCD after the launcher dies, then exits by itself).
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub(crate) fn dies_with_launcher(child_name: &str) -> bool {
-    matches!(child_name, "aster-sysinfo" | "hwbridge")
+    matches!(child_name, "aster-sysinfo")
 }
 
 /// The launcher's kill-on-close job, as a `usize` because a raw `HANDLE`
@@ -204,7 +204,8 @@ mod tests {
     #[test]
     fn only_sensor_children_die_with_the_launcher() {
         assert!(dies_with_launcher("aster-sysinfo"));
-        assert!(dies_with_launcher("hwbridge"));
+        // HwBridge is supervised by the helper service now.
+        assert!(!dies_with_launcher("hwbridge"));
         // asterctl must outlive a dead launcher to blank the LCD.
         assert!(!dies_with_launcher("asterctl"));
         assert!(!dies_with_launcher("unknown"));

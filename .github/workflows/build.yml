@@ -117,7 +117,7 @@ jobs:
         run: npm run check && npm run build
 
       - name: Check Windows target
-        run: cargo check -p aster-launcher --target x86_64-pc-windows-msvc
+        run: cargo check -p aster-launcher -p aster-helper --target x86_64-pc-windows-msvc
 
   build:
     name: Linux-x64 DEB/RPM packages

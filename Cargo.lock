@@ -132,6 +132,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "aster-helper"
+version = "0.1.0"
+dependencies = [
+ "aster-hwstats",
+ "aster-launcher-core",
+ "serde",
+ "serde_json",
+ "windows-sys 0.60.2",
+]
+
+[[package]]
 name = "aster-hwstats"
 version = "0.1.0"
 dependencies = [
@@ -142,6 +153,7 @@ dependencies = [
 name = "aster-launcher"
 version = "0.1.0"
 dependencies = [
+ "aster-helper",
  "aster-launcher-core",
  "serde",
  "serde_json",

@@ -17,22 +17,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   launcher log tail; About has authors, license/source links and a confirmed
   Quit. Theme/refresh/display changes persist to `launcher.toml` and
   restart affected children.
-- Windows `windows\install.ps1`: elevated installer copies `dist\` to
-  `C:\Program Files\AOOSTAR LCD` by default (preserving `launcher.toml` and
-  `logs\` on updates), locks the ACL/owner to SYSTEM + Administrators Full
-  control and Users Read+Execute via well-known SIDs, verifies the ACL, and
-  starts the app unless `-NoLaunch`. `windows\package-dist.ps1` copies it
-  into `dist\` so release zips include it.
-- Windows startup install guard (`src/install_guard.rs`, runs before WebView2,
-  Tauri, logging or any file write): refuses elevated startup when the install
-  folder (or any ancestor/key subdir/file, including `hwbridge\lib\*.dll`) is
-  a reparse point, is owned by a non-trusted SID (must be Administrators,
-  LocalSystem or TrustedInstaller), or has a DACL granting write/delete/ACL/
-  owner/generic-write rights to a non-administrator; shows a native message box
-  and exits non-zero.
-- Windows privilege-split research memo (`docs/windows/privilege-split.md`):
-  evaluates hash pinning vs a LocalSystem helper service for HwBridge/UART
-  recovery as the next security phase (A2, not implemented).
+- Windows privilege split (A2 backend): new `crates/aster-helper` LocalSystem
+  service `aoostar-helper` (`bin\aster-helper.exe --install-service`/
+  `--uninstall-service`, auto-start, restart-on-failure) owns HwBridge
+  (`HwBridge.exe --shm-global <refresh>`, fixed admin-only path, sanitized env,
+  job supervision) and fixed AOOSTAR USB UART PnP recovery. It creates
+  `Global\AOOSTAR_HW_STATS_SC` with SYSTEM/Admins full + Interactive Users
+  read-only DACL and serves a bounded fixed-action JSON protocol on
+  `\\.\pipe\aoostar-helper` (SDDL SYSTEM/Admins GA + Interactive Users
+  GRGW; client session/executable validation, 60 req/10 s limit). `asterctl`
+  reads the global HwBridge region read-only plus its per-session sysinfo
+  region; Linux shm is unchanged. The A1 install guard moved to
+  `aster-helper/src/guard.rs` and protects `--install-service` and service
+  startup.
+- Windows state moved to `%LOCALAPPDATA%\aoostar-rs` (`launcher.toml`,
+  `logs\`, `runtime\display.state`, `runtime\uart.stuck`, `runtime\sensors\`);
+  Program Files keeps immutable assets and `launcher.default.toml`. First run
+  seeds from the default or migrates an old A1 `<install>\launcher.toml`
+  (comments preserved, logged); `install.ps1` also migrates old A1 config/logs
+  to LocalAppData before replacing Program Files.
+- Windows launcher onboarding backend: `get_setup_status` -> `SetupStatusDto`
+  (`platform`, `helper_state` = unsupported/not_installed/installed/running/
+  stopped/outdated/error/unavailable, `helper_available`, versions,
+  `hwbridge_running`, `sensors_healthy`, `uart_recovery_available`,
+  best-effort `pawnio_state`, `installable`, `service_name`, `reasons`) and
+  `install_helper_service` (elevated fixed `bin\aster-helper.exe
+  --install-service` via `ShellExecuteExW` `runas`, UAC cancel friendly error,
+  bounded wait/poll; Windows only).
+- Windows `windows\install.ps1` now installs/updates/uninstalls the immutable
+  tree under `C:\Program Files\AOOSTAR LCD` (no mutable `launcher.toml`/logs
+  there), locks owner/ACL via well-known SIDs and verifies every item, stops
+  the existing service, runs `bin\aster-helper.exe --install-service` and
+  verifies it is running unless `-NoService`, supports `-NoLaunch`/`-Source`/
+  `-Destination`/`-Uninstall`, and starts the app through an `explorer.exe`
+  handoff (no extra UAC). `windows\package-dist.ps1` ships
+  `bin\aster-helper.exe` and `launcher.default.toml` (no `launcher.toml`/
+  `logs`).
+- Windows privilege-split design/status memo updated at
+  `docs/windows/privilege-split.md` (hash pinning vs LocalSystem helper
+  service; A2 backend implemented, code-signing C and onboarding UI A2-2 still
+  pending).
 - Shared `aster-launcher-core` library crate containing config, child
   supervision, display, power/device, logging, path and launcher action logic;
   `aster-launcher` and future UI integrations use it.
@@ -59,6 +83,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dependency DLLs into `hwbridge\lib\` and compiles HwBridge; the 31 vendored AOOSTAR-X DLLs
   (including `inpoutx64.dll` and `libryzenadj.dll`, which HwBridge never used) are removed from the
   repository and from `dist\hwbridge\`. Third-party licenses ship in `dist\hwbridge\licenses\`.
+- Windows launcher manifest changed from `requireAdministrator` to `asInvoker` (no UAC at launch);
+  `aster-launcher.exe`, `asterctl.exe` and `aster-sysinfo.exe` run as the logged-in user. The
+  launcher supervises only `aster-sysinfo` + `asterctl`; HwBridge is owned by `aoostar-helper`.
+  Launcher helper integration: startup Ping + EnsureSensors(refresh), EnsureSensors on refresh
+  save, bounded StopSensors on quit, and power/stuck-marker UART recovery via helper `RestartUart`
+  (skipped with a clear log when the helper is unavailable; soft re-init still runs).
+- HwBridge adds `--shm-global` (writes `Global\AOOSTAR_HW_STATS_SC`), keeping legacy
+  `--shm`/file modes CLI-compatible; `aster-hwstats` adds `HELPER_REGION_NAME` and read-only
+  `open_existing_named`.
 
 ### Fixed
 - `memory_Temperature` now reports the average of the DIMM temperature sensors. It previously

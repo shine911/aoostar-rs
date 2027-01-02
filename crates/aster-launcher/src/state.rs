@@ -36,7 +36,6 @@ use aster_launcher_core::config::{
     DISPLAY_OPTIONS, DisplayMode, LauncherConfig, REFRESH_OPTIONS, THEME_OPTIONS,
 };
 use aster_launcher_core::display::DisplayControl;
-#[cfg(target_os = "linux")]
 use aster_launcher_core::paths::LauncherPaths;
 use aster_launcher_core::process::{ChildHandle, ChildSpec};
 use serde::Serialize;
@@ -67,67 +66,41 @@ pub const MAX_LOG_TAIL_LINES: u32 = 200;
 /// Keeps a huge/huge-line log from being read into memory in full.
 const MAX_LOG_TAIL_BYTES: u64 = 512 * 1024;
 
-/// Platform layout: Windows keeps the portable `dist/` layout next to the
-/// exe, Linux uses the XDG-aware [`LauncherPaths`] resolver.
-#[cfg(windows)]
-#[derive(Clone)]
-pub struct PlatformLayout {
-    pub base_dir: PathBuf,
-}
-
-#[cfg(target_os = "linux")]
+/// Platform layout: both platforms use a [`LauncherPaths`] struct. Linux keeps
+/// its XDG layout; Windows keeps immutable assets/binaries in the install
+/// folder (`C:\Program Files\AOOSTAR LCD` by default) and all writable state
+/// in `%LOCALAPPDATA%\aoostar-rs` (launcher.toml, logs\, runtime\).
 #[derive(Clone)]
 pub struct PlatformLayout {
     pub paths: LauncherPaths,
 }
 
-#[cfg(windows)]
 impl PlatformLayout {
+    #[cfg(windows)]
     pub fn prepare() -> Self {
-        let base_dir = std::env::current_exe()
+        let install_dir = std::env::current_exe()
             .expect("cannot resolve current exe path")
             .parent()
             .expect("exe has no parent directory")
             .to_path_buf();
-        let _ = std::fs::create_dir_all(base_dir.join("logs"));
-        Self { base_dir }
+        let paths = LauncherPaths::windows_from_lookup(install_dir, |key| {
+            std::env::var_os(key)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        });
+        for dir in [
+            &paths.config,
+            &paths.state,
+            &paths.runtime,
+            &paths.logs,
+            &paths.sensors,
+        ] {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        Self { paths }
     }
 
-    pub fn config_path(&self) -> PathBuf {
-        self.base_dir.join("launcher.toml")
-    }
-
-    pub fn log_path(&self) -> PathBuf {
-        self.base_dir.join("logs").join("launcher.log")
-    }
-
-    pub fn logs_dir(&self) -> PathBuf {
-        self.base_dir.join("logs")
-    }
-
-    pub fn display_state_file(&self) -> PathBuf {
-        self.base_dir.join("cfg").join("display.state")
-    }
-
-    pub fn stuck_file(&self) -> PathBuf {
-        self.base_dir.join("cfg").join("uart.stuck")
-    }
-
-    pub fn load_config(&self, config_path: &Path, _log_path: &Path) -> LauncherConfig {
-        // Keep the Windows startup behavior: load() derives its diagnostics
-        // path next to launcher.toml as before.
-        LauncherConfig::load(config_path)
-    }
-
-    pub fn provision_config(&self, _log_path: &Path) {}
-
-    pub fn build_specs(&self, cfg: &LauncherConfig) -> Vec<ChildSpec> {
-        aster_launcher_core::process::child_specs(&self.base_dir, cfg)
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl PlatformLayout {
+    #[cfg(target_os = "linux")]
     pub fn prepare() -> Self {
         let paths = LauncherPaths::linux();
         for dir in [
@@ -158,36 +131,72 @@ impl PlatformLayout {
         self.paths.display_state.clone()
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn stuck_file(&self) -> PathBuf {
+        self.paths.stuck_file.clone()
+    }
+
+    /// Asset/install directory (`assets` on Linux, the install directory on
+    /// Windows). Used by the helper service integration.
+    pub fn assets_dir(&self) -> &Path {
+        &self.paths.assets
+    }
+
     pub fn load_config(&self, config_path: &Path, log_path: &Path) -> LauncherConfig {
         LauncherConfig::load_with_log(config_path, log_path)
     }
 
-    /// Provisions `launcher.toml` from the packaged default on first run,
-    /// preserving the existing Linux behavior and log lines.
+    /// Provisions `launcher.toml` on first run.
+    ///
+    /// Windows: `%LOCALAPPDATA%\aoostar-rs\launcher.toml` is seeded from the
+    /// packaged `<install_dir>\launcher.default.toml`, or migrated once from
+    /// an old A1 `<install_dir>\launcher.toml` if readable (comments preserved;
+    /// logged). Linux keeps its existing XDG behavior.
     pub fn provision_config(&self, log_path: &Path) {
-        let config_path = self.paths.launcher_config();
-        if config_path.exists() {
-            return;
-        }
-        let default = self.paths.assets.join("launcher.default.toml");
-        match std::fs::read_to_string(&default) {
-            Ok(text) => {
-                if let Err(err) = std::fs::write(&config_path, text) {
-                    aster_launcher_core::logging::append_line(
-                        log_path,
-                        &format!("cannot provision {}: {err}", config_path.display()),
-                    );
-                }
-            }
-            Err(err) => aster_launcher_core::logging::append_line(
+        #[cfg(windows)]
+        {
+            let default = self.paths.assets.join("launcher.default.toml");
+            let legacy = self.paths.assets.join("launcher.toml");
+            let _ = aster_launcher_core::paths::provision_user_config(
+                &self.paths.launcher_config(),
+                &default,
+                Some(&legacy),
                 log_path,
-                &format!("cannot read packaged defaults {}: {err}", default.display()),
-            ),
+            );
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let config_path = self.paths.launcher_config();
+            if config_path.exists() {
+                return;
+            }
+            let default = self.paths.assets.join("launcher.default.toml");
+            match std::fs::read_to_string(&default) {
+                Ok(text) => {
+                    if let Err(err) = std::fs::write(&config_path, text) {
+                        aster_launcher_core::logging::append_line(
+                            log_path,
+                            &format!("cannot provision {}: {err}", config_path.display()),
+                        );
+                    }
+                }
+                Err(err) => aster_launcher_core::logging::append_line(
+                    log_path,
+                    &format!("cannot read packaged defaults {}: {err}", default.display()),
+                ),
+            }
         }
     }
 
     pub fn build_specs(&self, cfg: &LauncherConfig) -> Vec<ChildSpec> {
-        aster_launcher_core::process::linux_child_specs(&self.paths, cfg)
+        #[cfg(windows)]
+        {
+            aster_launcher_core::process::windows_child_specs(&self.paths, cfg)
+        }
+        #[cfg(target_os = "linux")]
+        {
+            aster_launcher_core::process::linux_child_specs(&self.paths, cfg)
+        }
     }
 }
 

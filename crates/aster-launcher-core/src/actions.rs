@@ -20,10 +20,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU16, Ordering};
 
 /// Persists `refresh_time = secs`, reloads `launcher.toml`, rebuilds the
-/// child specs with `build_specs` (Windows: `process::child_specs`, Linux:
-/// `process::linux_child_specs`), and restarts `aster-sysinfo` + `hwbridge`
-/// (where present) by killing them; their watchers respawn with the updated
-/// arguments. Updates `current` only when the restart was requested.
+/// child specs with `build_specs` (Windows: `process::windows_child_specs`,
+/// Linux: `process::linux_child_specs`), and restarts `aster-sysinfo` by
+/// killing it; its watcher respawns with the updated arguments. On Windows
+/// the launcher additionally asks the helper service to update HwBridge via
+/// `EnsureSensors` (the service is not a launcher child). Updates `current`
+/// only when the restart was requested.
 ///
 /// Returns `true` when the new interval was persisted, the specs were
 /// replaced, and the restart was requested.
@@ -59,7 +61,9 @@ where
     #[cfg(windows)]
     logging::append_line(
         log_path,
-        &format!("tray: refresh_time set to {secs}s; restarting aster-sysinfo and hwbridge"),
+        &format!(
+            "tray: refresh_time set to {secs}s; restarting aster-sysinfo (HwBridge refresh via helper service)"
+        ),
     );
 
     // 2. rebuild the specs with the new shared interval; reload from disk so
@@ -91,10 +95,10 @@ where
     *guard = build_specs(&new_cfg);
     drop(guard);
 
-    // 3. kill the refresh-driven children; their watchers respawn them with
-    // the updated arguments. `hwbridge` only exists on Windows, so on Linux
-    // `kill_named` simply finds no matching handle.
-    if let Err(err) = kill_named(handles, &["aster-sysinfo", "hwbridge"]) {
+    // 3. kill the refresh-driven user-mode child; its watcher respawns it
+    // with the updated arguments. HwBridge is supervised by `aoostar-helper`
+    // on Windows and notified separately through the helper pipe.
+    if let Err(err) = kill_named(handles, &["aster-sysinfo"]) {
         logging::append_line(log_path, &format!("tray: {err}"));
         return false;
     }

@@ -67,6 +67,8 @@ pub fn start_shutdown(app: &AppHandle) {
                     let _ = watcher.join();
                 }
             }
+            #[cfg(windows)]
+            crate::helper_sync::stop_sensors_best_effort(&state.log_path);
             logging::append_line(&state.log_path, "shutdown: cleanup complete; exiting");
             app_handle.exit(0);
         });

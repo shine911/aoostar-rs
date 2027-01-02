@@ -12,62 +12,66 @@ pub struct ChildSpec {
     pub log_path: PathBuf,
 }
 
-/// Builds the platform child process specs. Windows keeps its portable
-/// `dist/` layout; Linux uses the XDG-aware resolver and starts two children.
-#[cfg(windows)]
-pub fn child_specs(base_dir: &Path, cfg: &LauncherConfig) -> Vec<ChildSpec> {
-    let logs_dir = base_dir.join("logs");
+/// Builds the Windows child process specs for the two supervised user-mode
+/// children (`aster-sysinfo`, `asterctl`). `HwBridge.exe` is no longer a
+/// launcher child: it runs under the LocalSystem `aoostar-helper` service.
+///
+/// Immutable assets/binaries come from `paths.assets` / `paths.binaries`
+/// (the admin-only install directory); every writable path (sensor dir,
+/// display-state/heartbeat file, stuck marker, logs) comes from the
+/// `%LOCALAPPDATA%\aoostar-rs` state layout in [`LauncherPaths`].
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub fn windows_child_specs(
+    paths: &crate::paths::LauncherPaths,
+    cfg: &LauncherConfig,
+) -> Vec<ChildSpec> {
+    let install_dir = &paths.assets;
+    let cfg_dir = paths.assets_cfg();
+    let mut ctl_args = vec![
+        "--config".to_string(),
+        paths
+            .monitor_config(&cfg.monitor_config)
+            .to_string_lossy()
+            .into_owned(),
+        "--config-dir".to_string(),
+        cfg_dir.to_string_lossy().into_owned(),
+        "--font-dir".to_string(),
+        paths.fonts().to_string_lossy().into_owned(),
+        "--sensor-mapping".to_string(),
+        cfg_dir
+            .join("sensor-mapping.cfg")
+            .to_string_lossy()
+            .into_owned(),
+        "--sensor-path".to_string(),
+        paths.sensors.to_string_lossy().into_owned(),
+        "--shm".to_string(),
+        "--display-state".to_string(),
+        paths.display_state.to_string_lossy().into_owned(),
+        "--stuck-file".to_string(),
+        paths.stuck_file.to_string_lossy().into_owned(),
+    ];
+    if let Some(theme) = cfg.theme {
+        ctl_args.push("--theme".to_string());
+        ctl_args.push(theme.to_string());
+    }
     vec![
         ChildSpec {
             name: "aster-sysinfo",
-            base_dir: base_dir.to_path_buf(),
-            exe_path: base_dir.join("bin").join("aster-sysinfo.exe"),
+            base_dir: install_dir.to_path_buf(),
+            exe_path: paths.binaries.join("aster-sysinfo.exe"),
             args: vec![
                 "--shm".to_string(),
                 "--refresh".to_string(),
                 cfg.sysinfo_refresh_effective().to_string(),
             ],
-            log_path: logs_dir.join("aster-sysinfo.log"),
+            log_path: paths.logs.join("aster-sysinfo.log"),
         },
         ChildSpec {
             name: "asterctl",
-            base_dir: base_dir.to_path_buf(),
-            exe_path: base_dir.join("bin").join("asterctl.exe"),
-            args: {
-                let mut args = vec![
-                    "--config".to_string(),
-                    cfg.monitor_config.clone(),
-                    "--shm".to_string(),
-                    "--display-state".to_string(),
-                    base_dir
-                        .join("cfg")
-                        .join("display.state")
-                        .to_string_lossy()
-                        .into_owned(),
-                    "--stuck-file".to_string(),
-                    base_dir
-                        .join("cfg")
-                        .join("uart.stuck")
-                        .to_string_lossy()
-                        .into_owned(),
-                ];
-                if let Some(theme) = cfg.theme {
-                    args.push("--theme".to_string());
-                    args.push(theme.to_string());
-                }
-                args
-            },
-            log_path: logs_dir.join("asterctl.log"),
-        },
-        ChildSpec {
-            name: "hwbridge",
-            base_dir: base_dir.to_path_buf(),
-            exe_path: base_dir.join("hwbridge").join("HwBridge.exe"),
-            args: vec![
-                "--shm".to_string(),
-                cfg.hwbridge_refresh_effective().to_string(),
-            ],
-            log_path: logs_dir.join("hwbridge.log"),
+            base_dir: install_dir.to_path_buf(),
+            exe_path: paths.binaries.join("asterctl.exe"),
+            args: ctl_args,
+            log_path: paths.logs.join("asterctl.log"),
         },
     ]
 }
@@ -587,10 +591,16 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    #[cfg(windows)]
+    fn windows_test_paths() -> crate::paths::LauncherPaths {
+        crate::paths::LauncherPaths::windows(
+            PathBuf::from("/Program Files/AOOSTAR LCD"),
+            PathBuf::from("/Users/tester/AppData/Local"),
+        )
+    }
+
     #[test]
-    fn builds_specs_relative_to_base_dir_using_config_values() {
-        let base_dir = Path::new("C:\\dist");
+    fn windows_specs_have_two_children_and_localappdata_state_paths() {
+        let paths = windows_test_paths();
         let cfg = LauncherConfig {
             monitor_config: "Custom.json".to_string(),
             refresh_time: Some(10),
@@ -601,14 +611,15 @@ mod tests {
             display_mode: None,
         };
 
-        let specs = child_specs(base_dir, &cfg);
+        let specs = windows_child_specs(&paths, &cfg);
+
+        // HwBridge is owned by the helper service, never spawned by the launcher.
+        assert_eq!(specs.len(), 2);
+        assert!(!specs.iter().any(|s| s.name == "hwbridge"));
 
         assert_eq!(specs[0].name, "aster-sysinfo");
-        assert_eq!(
-            specs[0].exe_path,
-            base_dir.join("bin").join("aster-sysinfo.exe")
-        );
-        // the shared refresh_time wins over the legacy per-process keys
+        assert_eq!(specs[0].exe_path, paths.binaries.join("aster-sysinfo.exe"));
+        assert_eq!(specs[0].base_dir, paths.assets);
         assert_eq!(
             specs[0].args,
             vec![
@@ -617,50 +628,46 @@ mod tests {
                 "10".to_string()
             ]
         );
-        assert_eq!(
-            specs[0].log_path,
-            base_dir.join("logs").join("aster-sysinfo.log")
-        );
+        assert_eq!(specs[0].log_path, paths.logs.join("aster-sysinfo.log"));
 
         assert_eq!(specs[1].name, "asterctl");
-        assert_eq!(specs[1].exe_path, base_dir.join("bin").join("asterctl.exe"));
+        assert_eq!(specs[1].exe_path, paths.binaries.join("asterctl.exe"));
+        assert_eq!(specs[1].base_dir, paths.assets);
+        let cfg_dir = paths.assets_cfg();
         assert_eq!(
             specs[1].args,
             vec![
                 "--config".to_string(),
-                "Custom.json".to_string(),
+                cfg_dir.join("Custom.json").to_string_lossy().into_owned(),
+                "--config-dir".to_string(),
+                cfg_dir.to_string_lossy().into_owned(),
+                "--font-dir".to_string(),
+                paths.fonts().to_string_lossy().into_owned(),
+                "--sensor-mapping".to_string(),
+                cfg_dir
+                    .join("sensor-mapping.cfg")
+                    .to_string_lossy()
+                    .into_owned(),
+                "--sensor-path".to_string(),
+                paths.sensors.to_string_lossy().into_owned(),
                 "--shm".to_string(),
                 "--display-state".to_string(),
-                base_dir
-                    .join("cfg")
-                    .join("display.state")
-                    .to_string_lossy()
-                    .into_owned(),
+                paths.display_state.to_string_lossy().into_owned(),
                 "--stuck-file".to_string(),
-                base_dir
-                    .join("cfg")
-                    .join("uart.stuck")
-                    .to_string_lossy()
-                    .into_owned(),
+                paths.stuck_file.to_string_lossy().into_owned(),
             ]
         );
-
-        assert_eq!(specs[2].name, "hwbridge");
-        assert_eq!(
-            specs[2].exe_path,
-            base_dir.join("hwbridge").join("HwBridge.exe")
-        );
-        assert_eq!(specs[2].args, vec!["--shm".to_string(), "10".to_string()]);
-
-        for spec in &specs {
-            assert_eq!(spec.base_dir, base_dir);
-        }
+        assert_eq!(specs[1].log_path, paths.logs.join("asterctl.log"));
+        assert!(paths.logs.to_string_lossy().contains("aoostar-rs"));
+        assert!(paths.display_state.to_string_lossy().contains("runtime"));
+        assert!(specs[1].args.iter().any(|a| a.ends_with("display.state")));
+        assert!(specs[1].args.iter().any(|a| a.ends_with("uart.stuck")));
+        assert!(specs[1].args.iter().any(|a| a.ends_with("sensors")));
     }
 
-    #[cfg(windows)]
     #[test]
     fn legacy_refresh_values_flow_through_when_no_shared_refresh_time() {
-        let base_dir = Path::new("C:\\dist");
+        let paths = windows_test_paths();
         let cfg = LauncherConfig {
             monitor_config: "Custom.json".to_string(),
             refresh_time: None,
@@ -671,16 +678,13 @@ mod tests {
             display_mode: None,
         };
 
-        let specs = child_specs(base_dir, &cfg);
-
+        let specs = windows_child_specs(&paths, &cfg);
         assert_eq!(specs[0].args.last().unwrap(), "2");
-        assert_eq!(specs[2].args, vec!["--shm".to_string(), "30".to_string()]);
     }
 
-    #[cfg(windows)]
     #[test]
     fn theme_flag_flows_through_to_asterctl_args() {
-        let base_dir = Path::new("C:\\dist");
+        let paths = windows_test_paths();
         let cfg = LauncherConfig {
             monitor_config: "Monitor3.json".to_string(),
             refresh_time: None,
@@ -691,39 +695,17 @@ mod tests {
             display_mode: None,
         };
 
-        let specs = child_specs(base_dir, &cfg);
-
-        assert_eq!(
-            specs[1].args,
-            vec![
-                "--config".to_string(),
-                "Monitor3.json".to_string(),
-                "--shm".to_string(),
-                "--display-state".to_string(),
-                base_dir
-                    .join("cfg")
-                    .join("display.state")
-                    .to_string_lossy()
-                    .into_owned(),
-                "--stuck-file".to_string(),
-                base_dir
-                    .join("cfg")
-                    .join("uart.stuck")
-                    .to_string_lossy()
-                    .into_owned(),
-                "--theme".to_string(),
-                "2".to_string()
-            ]
-        );
+        let specs = windows_child_specs(&paths, &cfg);
+        assert_eq!(specs[1].args[specs[1].args.len() - 2], "--theme");
+        assert_eq!(specs[1].args.last().unwrap(), "2");
     }
 
-    #[cfg(windows)]
     #[test]
     fn refresh_and_theme_flow_through_together() {
-        let base_dir = Path::new("C:\\dist");
+        let paths = windows_test_paths();
         let cfg = LauncherConfig {
             monitor_config: "Monitor3.json".to_string(),
-            refresh_time: Some(10),
+            refresh_time: Some(11),
             sysinfo_refresh: None,
             hwbridge_refresh: None,
             restart_uart_on_resume: true,
@@ -731,31 +713,10 @@ mod tests {
             display_mode: None,
         };
 
-        let specs = child_specs(base_dir, &cfg);
-
-        assert_eq!(specs[0].args.last().unwrap(), "10");
-        assert_eq!(
-            specs[1].args,
-            vec![
-                "--config".to_string(),
-                "Monitor3.json".to_string(),
-                "--shm".to_string(),
-                "--display-state".to_string(),
-                base_dir
-                    .join("cfg")
-                    .join("display.state")
-                    .to_string_lossy()
-                    .into_owned(),
-                "--stuck-file".to_string(),
-                base_dir
-                    .join("cfg")
-                    .join("uart.stuck")
-                    .to_string_lossy()
-                    .into_owned(),
-                "--theme".to_string(),
-                "2".to_string()
-            ]
-        );
+        let specs = windows_child_specs(&paths, &cfg);
+        assert_eq!(specs[0].args.last().unwrap(), "11");
+        assert_eq!(specs[1].args.last().unwrap(), "2");
+        assert_eq!(specs[1].args[specs[1].args.len() - 2], "--theme");
     }
 
     #[cfg(target_os = "linux")]

@@ -80,3 +80,31 @@ export interface ToastMessage {
   kind: 'success' | 'error';
   message: string;
 }
+
+export type HelperState =
+  | 'unsupported'
+  | 'not_installed'
+  | 'installed'
+  | 'running'
+  | 'stopped'
+  | 'outdated'
+  | 'error'
+  | 'unavailable';
+
+export type PawnioState = 'detected' | 'not_detected' | 'unknown' | 'not_applicable';
+
+/** Mirrors `SetupStatusDto` from `crates/aster-launcher/src/setup.rs`. */
+export interface SetupStatusDto {
+  platform: string;
+  helper_state: HelperState;
+  helper_available: boolean;
+  helper_version: string | null;
+  protocol_version: number | null;
+  hwbridge_running: boolean;
+  sensors_healthy: boolean;
+  uart_recovery_available: boolean;
+  pawnio_state: PawnioState;
+  installable: boolean;
+  service_name: string | null;
+  reasons: string[];
+}

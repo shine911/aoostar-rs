@@ -6,11 +6,11 @@
 # Usage:
 #   ./build-from-wsl.sh [test|build|windows-check|windows-build|linux-packages]
 #     test             (default) rustfmt check + unit tests for aster-launcher-core,
-#                      aster-launcher & aster-sysinfo
+#                      aster-launcher, aster-sysinfo & aster-helper
 #     build            rustfmt check + debug build of aster-launcher & aster-sysinfo
-#     windows-check    rustfmt check + `cargo check` of aster-launcher (and its core dependency)
-#                      for x86_64-pc-windows-msvc (compiles the Windows-only tray/core code,
-#                      which Linux tests skip)
+#     windows-check    rustfmt check + `cargo check` of aster-launcher + aster-helper (and
+#                      their core dependency) for x86_64-pc-windows-msvc (compiles the
+#                      Windows-only tray/core/service code, which Linux tests skip)
 #     windows-build    build the REAL deployable Windows binaries by calling the Windows
 #                      toolchain directly from WSL (cargo.exe + csc.exe + powershell.exe)
 #     linux-packages   build Linux release binaries and DEB/RPM in dist-linux/
@@ -87,7 +87,7 @@ run_in_container() {
 # (core process/job/power/device/display, tray/app WebView2 module) that Linux
 # tests skip.
 windows_check() {
-    local cmd="rustup target add x86_64-pc-windows-msvc >/dev/null 2>&1 && cargo check -p aster-launcher --target x86_64-pc-windows-msvc"
+    local cmd="rustup target add x86_64-pc-windows-msvc >/dev/null 2>&1 && cargo check -p aster-launcher -p aster-helper --target x86_64-pc-windows-msvc"
     run_in_container "$cmd" "llvm" "/usr/lib/llvm-14/bin"
 }
 
@@ -140,7 +140,7 @@ case "$ACTION" in
         fmt_check
         build_frontend
         echo "== tests (container) =="
-        run_in_container "cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo"
+        run_in_container "cargo test -p aster-launcher-core -p aster-launcher -p aster-sysinfo -p aster-helper"
         ;;
     build)
         fmt_check

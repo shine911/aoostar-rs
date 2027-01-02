@@ -31,6 +31,9 @@ pub enum Error {
     Contended,
     /// The region name could not be encoded for the platform.
     InvalidName,
+    /// A write was attempted on a read-only mapping (for example the
+    /// user-mode `asterctl` reader of the helper's global region).
+    ReadOnly,
 }
 
 impl fmt::Display for Error {
@@ -47,6 +50,7 @@ impl fmt::Display for Error {
             }
             Error::Contended => write!(f, "slot was written concurrently, retry"),
             Error::InvalidName => write!(f, "invalid region name"),
+            Error::ReadOnly => write!(f, "shared region was opened read-only"),
         }
     }
 }
@@ -80,6 +84,16 @@ impl SharedStatsRegion {
     pub fn open_named(name: &str) -> Result<Self, Error> {
         Ok(Self {
             mapping: Mapping::open(name, REGION_SIZE)?,
+        })
+    }
+
+    /// Opens an **existing** region read-only (never creates it). Used on
+    /// Windows by `asterctl` to read the helper service's global HwBridge
+    /// region (`Global\AOOSTAR_HW_STATS_SC`) without creating or modifying
+    /// it; the service owns the mapping and its DACL.
+    pub fn open_existing_named(name: &str) -> Result<Self, Error> {
+        Ok(Self {
+            mapping: Mapping::open_existing(name, REGION_SIZE)?,
         })
     }
 
@@ -133,6 +147,9 @@ impl SharedStatsRegion {
         sequence: u64,
         timestamp_ms: u64,
     ) -> Result<usize, Error> {
+        if !self.mapping.is_writable() {
+            return Err(Error::ReadOnly);
+        }
         slot::write_slot(
             self.mapping.as_mut_slice(),
             producer.slot_offset(),
@@ -248,6 +265,26 @@ mod tests {
         drop(reopened);
         super::unix::unlink(&name);
         assert_eq!(snap.unwrap().payload, b"cpu: 7\n");
+    }
+
+    #[test]
+    fn open_existing_reads_but_rejects_writes() {
+        let name = unique_name("existing");
+        let mut writer = SharedStatsRegion::open_named_scoped(&name).unwrap();
+        writer
+            .write_payload(Producer::SysInfo, b"existing: 1\n", 2, now_ms())
+            .unwrap();
+        let mut reader = SharedStatsRegion::open_existing_named(&name).unwrap();
+        let snap = reader.read_snapshot(Producer::SysInfo).unwrap().unwrap();
+        assert_eq!(snap.payload, b"existing: 1\n");
+        assert!(matches!(
+            reader.write_payload(Producer::SysInfo, b"x: 2\n", 4, now_ms()),
+            Err(Error::ReadOnly)
+        ));
+        assert!(matches!(
+            SharedStatsRegion::open_existing_named("aoostar_hwstats_missing_region_name"),
+            Err(Error::Os(_))
+        ));
     }
 
     #[test]

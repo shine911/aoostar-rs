@@ -199,6 +199,14 @@ impl StuckBackoff {
 #[cfg(windows)]
 use crate::process::ChildHandle;
 
+/// Callback that asks the privileged helper service to run the fixed
+/// AOOSTAR UART PnP re-enumeration. Returning `Err` means the helper is
+/// unavailable: the launcher logs it and skips the PnP step (`asterctl`'s
+/// soft OpenTFT re-init still runs). `Arc` because both the power daemon and
+/// the stuck-marker watcher share it.
+#[cfg(windows)]
+pub type UartRestartFn = Arc<dyn Fn() -> Result<String, String> + Send + Sync>;
+
 #[cfg(windows)]
 struct PowerState {
     suspended: Arc<AtomicBool>,
@@ -211,6 +219,8 @@ struct PowerState {
     /// failure (init or mid-session); the stuck-marker watcher daemon uses
     /// it to decide when to re-enumerate the USB UART and respawn asterctl.
     stuck_file: PathBuf,
+    /// Asks the helper service to perform the fixed UART PnP recovery.
+    restart_uart: UartRestartFn,
     /// Serializes USB-UART re-enumeration and the `suspended` flag between
     /// the power daemon (suspend/resume handling, including the CloseTFT
     /// grace) and the stuck-marker watcher daemon. Without it, the watcher
@@ -273,6 +283,7 @@ pub fn start(
     stuck_file: PathBuf,
     quit: Arc<AtomicBool>,
     log_path: PathBuf,
+    restart_uart: UartRestartFn,
 ) -> std::thread::JoinHandle<()> {
     // Shared lock: serializes USB-UART re-enumeration and `suspended`
     // writes between this daemon and the stuck-marker watcher below.
@@ -290,6 +301,7 @@ pub fn start(
         quit.clone(),
         uart_lock.clone(),
         log_path.clone(),
+        restart_uart.clone(),
     );
 
     std::thread::spawn(move || {
@@ -326,6 +338,7 @@ pub fn start(
                     display,
                     restart_uart_on_resume,
                     stuck_file,
+                    restart_uart,
                     uart_lock,
                     log_path,
                     resume_handled: true,
@@ -393,6 +406,7 @@ fn start_stuck_watcher(
     quit: Arc<AtomicBool>,
     uart_lock: Arc<Mutex<()>>,
     log_path: PathBuf,
+    restart_uart: UartRestartFn,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         // A stale marker from a previous session must not trigger an
@@ -476,21 +490,17 @@ fn start_stuck_watcher(
             suspended.store(true, Ordering::SeqCst);
             crate::process::kill_all(&handles, &log_path);
             let _ = std::fs::remove_file(&stuck_file);
-            match crate::device::restart_uart(
-                crate::device::AOOSTAR_UART_VID,
-                crate::device::AOOSTAR_UART_PID,
-            ) {
-                Ok(crate::device::RestartMethod::Reset) => crate::logging::append_line(
+            match restart_uart() {
+                Ok(message) => crate::logging::append_line(
                     &log_path,
-                    "power: USB UART restarted (CM_Reset_Device)",
-                ),
-                Ok(crate::device::RestartMethod::RemoveRescan) => crate::logging::append_line(
-                    &log_path,
-                    "power: USB UART re-enumerated (remove + rescan)",
+                    &format!("power: USB UART recovery via helper: {message}"),
                 ),
                 Err(e) => crate::logging::append_line(
                     &log_path,
-                    &format!("power: USB UART restart failed: {e:?}"),
+                    &format!(
+                        "power: USB UART restart skipped (helper unavailable): {e}; \
+                         asterctl soft re-init still runs"
+                    ),
                 ),
             }
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -571,22 +581,21 @@ fn handle_power_event(state: &mut PowerState, event_type: usize) {
                 // down the stale USB link. Deliberately NOT disable/enable,
                 // which leaves a "restart required" pending state that
                 // makes Windows demand a reboot after repeated cycles.
-                crate::logging::append_line(&state.log_path, "power: resetting AOOSTAR USB UART");
-                match crate::device::restart_uart(
-                    crate::device::AOOSTAR_UART_VID,
-                    crate::device::AOOSTAR_UART_PID,
-                ) {
-                    Ok(crate::device::RestartMethod::Reset) => crate::logging::append_line(
+                crate::logging::append_line(
+                    &state.log_path,
+                    "power: resetting AOOSTAR USB UART via helper",
+                );
+                match (state.restart_uart)() {
+                    Ok(message) => crate::logging::append_line(
                         &state.log_path,
-                        "power: USB UART restarted (CM_Reset_Device)",
-                    ),
-                    Ok(crate::device::RestartMethod::RemoveRescan) => crate::logging::append_line(
-                        &state.log_path,
-                        "power: USB UART re-enumerated (remove + rescan)",
+                        &format!("power: USB UART recovery via helper: {message}"),
                     ),
                     Err(e) => crate::logging::append_line(
                         &state.log_path,
-                        &format!("power: USB UART restart failed: {e:?}"),
+                        &format!(
+                            "power: USB UART restart skipped (helper unavailable): {e}; \
+                             asterctl soft re-init still runs"
+                        ),
                     ),
                 }
             }

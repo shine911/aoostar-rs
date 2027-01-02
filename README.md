@@ -54,12 +54,14 @@ the system dark/light theme.
 
 **Platforms and permissions**
 
-- **Windows 10/11 x64** — elevated distribution installed with `install.ps1`
-  into an administrator-only folder (`C:\Program Files\AOOSTAR LCD` by
-  default): `aster-launcher.exe` and its helpers run elevated after one UAC
-  prompt, and a startup guard refuses to start from user-writable folders such
-  as Downloads or Desktop. `HwBridge.exe` adds CPU/GPU/motherboard sensors via
-  PawnIO, and the WebView2 Evergreen runtime is required.
+- **Windows 10/11 x64** — installed with the elevated `install.ps1` into an
+  administrator-only folder (`C:\Program Files\AOOSTAR LCD` by default).
+  `aster-launcher.exe`, `asterctl.exe` and `aster-sysinfo.exe` run as the
+  logged-in user (**no UAC at launch**); a LocalSystem helper service
+  (`aoostar-helper`) owns the privileged `HwBridge.exe` (CPU/GPU/motherboard
+  sensors via PawnIO) and USB UART recovery. Writable state lives in
+  `%LOCALAPPDATA%\aoostar-rs`, and the WebView2 Evergreen runtime is
+  required.
 - **Linux** — KDE Plasma 5/6 tray application for X11 and Wayland (requires
   WebKitGTK 4.1 and GTK3) that runs as the desktop user, using a udev
   `uaccess` rule for the LCD UART; no root daemon or autostart service is
@@ -84,22 +86,25 @@ service.
 
 - **Show or hide the window** — the window starts hidden; left-click the tray
   icon to show or focus it. Closing the window hides it to the tray while the
-  supervisor and child processes keep running (on Windows the app stays
-  elevated the whole time). Launching `aster-launcher` a second time also
-  focuses the existing window.
+  supervisor and child processes keep running (on Windows the launcher stays
+  asInvoker; only the helper service is privileged). Launching
+  `aster-launcher` a second time also focuses the existing window.
 - **Apply settings** — on **Home**, selections stay staged until **Save
   changes** is clicked. Save writes only the changed values back to
-  `launcher.toml` (comment-preserving) and restarts the affected helper
-  (`asterctl` for theme, `aster-sysinfo`/`hwbridge` for refresh time); failures
-  show an error toast and resync the UI from backend state. **Discard changes**
-  resets the draft to the applied values. Hand edits to `launcher.toml` take
-  effect after restarting the launcher.
+  `launcher.toml` (comment-preserving; `%LOCALAPPDATA%\aoostar-rs\launcher.toml`
+  on Windows) and restarts/updates the affected helper (`asterctl` for theme,
+  `aster-sysinfo` for refresh time; on Windows the `aoostar-helper` service
+  updates HwBridge via `EnsureSensors`). Failures show an error toast and
+  resync the UI from backend state. **Discard changes** resets the draft to the
+  applied values. Hand edits to `launcher.toml` take effect after restarting
+  the launcher.
 - **Logs and troubleshooting** — open **Logs** for child health, the launcher
   log tail, and **Open logs folder**. The viewer auto-refreshes every 4 s while
   the window is visible; `launcher.log` and the per-child logs live in the logs
-  folder (the install folder's `logs\` on Windows, e.g.
-  `C:\Program Files\AOOSTAR LCD\logs\`; `$XDG_STATE_HOME/aoostar-rs/logs/`
-  on Linux).
+  folder (`%LOCALAPPDATA%\aoostar-rs\logs\` on Windows,
+  `$XDG_STATE_HOME/aoostar-rs/logs/` on Linux). Windows helper/HwBridge logs
+  are in `%ProgramData%\aoostar-rs\logs\` (`aster-helper.log`,
+  `hwbridge.log`).
 - **Quit** — tray **Quit** and the About tab's **Quit application** button
   (with confirmation) run the same shared shutdown: blank the LCD, wait briefly
   for `asterctl` to apply it, stop the child processes, join their watchers and
@@ -117,13 +122,16 @@ service.
    .\install.ps1
    ```
 
-   It installs to `C:\Program Files\AOOSTAR LCD` by default (pass
-   `-Destination <path>` to change it, or `-NoLaunch` to skip starting the app),
-   copies the complete dist tree, preserves an existing `launcher.toml` and
-   `logs\` on updates, and locks the install folder's permissions to
-   Administrators/SYSTEM (full control) and Users (read + execute). Re-running
-   it updates the installation; quit a running `aster-launcher.exe` first.
-   `install.ps1` is also at the root of the zip.
+   It installs to `C:\Program Files\AOOSTAR LCD` by default and supports
+   `-Destination <path>`, `-NoLaunch`, `-NoService` (skip the helper service,
+   basic mode only) and `-Uninstall` (remove the service and Program Files,
+   keeping `%LOCALAPPDATA%\aoostar-rs`). It copies the immutable dist tree
+   (no mutable `launcher.toml`/logs in Program Files), locks the folder owner
+   and ACL to Administrators/SYSTEM (full control) and Users (read + execute),
+   and registers/updates/starts the LocalSystem `aoostar-helper` service from
+   `bin\aster-helper.exe`. Re-running it updates the installation; quit a
+   running `aster-launcher.exe` first. `install.ps1` is also at the root of the
+   zip.
 3. Install the **Microsoft Edge WebView2 Runtime** if it is missing. Windows 11
    and up-to-date Windows 10 normally include the Evergreen runtime
    automatically. If it is missing, `aster-launcher.exe` shows a message box
@@ -135,28 +143,36 @@ service.
 4. Download and install [PawnIO](https://pawnio.eu/) before starting if you
    need CPU/GPU/motherboard temperatures and GPU load. Basic LCD control and
    system sensors work without it.
-5. Start `aster-launcher.exe` from the install folder (the installer starts it
-   unless `-NoLaunch` was passed) and approve the Administrator prompt.
-   Left-click the tray icon to open the control window; use the tray menu or the
-   About tab's **Quit application** button to quit.
+5. The installer starts `aster-launcher.exe` through an `explorer.exe` handoff
+   (normal user, **no UAC prompt**; pass `-NoLaunch` to skip). Left-click the
+   tray icon to open the control window; use the tray menu or the About tab's
+   **Quit application** button to quit. UAC is needed only for installing,
+   repairing or uninstalling the helper service.
 
-The launcher and its children run elevated, so the **startup guard refuses to
-start** from a user-writable folder such as `Downloads` or `Desktop` (native
-error before any log/config write). Always install through `install.ps1` or
-copy the files into an administrator-only folder.
+Writable state lives per user in `%LOCALAPPDATA%\aoostar-rs`
+(`launcher.toml`, `logs\`, `runtime\display.state`, `runtime\uart.stuck`,
+`runtime\sensors\`); Program Files keeps only immutable binaries/assets and
+`launcher.default.toml`. On first run the launcher migrates an old A1
+`<install_dir>\launcher.toml` (or `install.ps1` migrates it and old logs to
+LocalAppData before replacing Program Files). If the helper service is missing,
+stopped or outdated the app still runs in basic mode (LCD + system sensors,
+no HwBridge sensors/UART PnP recovery) and logs clear diagnostics; the
+privileged helper's startup guard refuses to run from a user-writable folder.
 
 The portable `dist\` layout contains `aster-launcher.exe`, `install.ps1`,
-`bin\aster-sysinfo.exe`, `bin\asterctl.exe`, `hwbridge\` (including
-`HwBridge.exe`, config, native DLLs, licenses), `cfg\`, `fonts\`, and
-`launcher.toml`. The Tauri frontend is embedded in `aster-launcher.exe`, so no
-extra web assets are copied. Re-running `windows\package-dist.ps1` preserves
-an existing `dist\launcher.toml` and `dist\logs\`.
+`bin\aster-helper.exe`, `bin\aster-sysinfo.exe`, `bin\asterctl.exe`,
+`hwbridge\` (including `HwBridge.exe`, config, native DLLs, licenses),
+`cfg\`, `fonts\`, and `launcher.default.toml`. The Tauri frontend is embedded
+in `aster-launcher.exe`, so no extra web assets are copied. `dist\` contains no
+mutable `launcher.toml`/logs; `windows\package-dist.ps1` rebuilds it cleanly.
 
-The UI writes theme, refresh time and display mode back to the install
-folder's `launcher.toml` (comment-preserving), and hand edits take effect after
-restarting `aster-launcher.exe`. Logs are in `logs\` (`launcher.log`,
-`aster-sysinfo.log`, `asterctl.log`, `hwbridge.log`). A single elevated instance
-is enforced; a second launch focuses the existing window.
+The UI writes theme, refresh time and display mode back to
+`%LOCALAPPDATA%\aoostar-rs\launcher.toml` (comment-preserving), and hand edits
+take effect after restarting `aster-launcher.exe`. Launcher/child logs are in
+`%LOCALAPPDATA%\aoostar-rs\logs\` (`launcher.log`, `aster-sysinfo.log`,
+`asterctl.log`); helper/HwBridge logs are in `%ProgramData%\aoostar-rs\logs\`
+(`aster-helper.log`, `hwbridge.log`). A single instance is enforced; a second
+launch focuses the existing window.
 
 <details>
 <summary>Build the Windows distribution from source</summary>
@@ -186,10 +202,11 @@ cargo build --release
 
 `windows\package-dist.ps1` checks that `crates\aster-launcher\ui\dist\index.html`
 exists and tells you if the frontend was not built. The complete portable
-installation (including `install.ps1`) is written to `dist\`; quit a running
+installation (including `install.ps1`, `bin\aster-helper.exe` and
+`launcher.default.toml`) is written to `dist\`; quit a running
 `aster-launcher.exe` first. Install it from an elevated PowerShell with
-`.\dist\install.ps1`. The `requireAdministrator` manifest is embedded via
-`tauri-build` in `build.rs`.
+`.\dist\install.ps1`. The `asInvoker` manifest (no UAC at launch) is embedded
+via `tauri-build` in `build.rs`; the helper service is what runs as LocalSystem.
 </details>
 
 ## Debian and Ubuntu

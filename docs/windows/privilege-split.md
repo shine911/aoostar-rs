@@ -1,14 +1,34 @@
 # Windows privilege split (A2 design memo)
 
-Status: researched recommendation for the next security phase. Not implemented
-yet. The current interim mitigation (A1) is the startup install guard in
-`crates/aster-launcher/src/install_guard.rs` plus `windows/install.ps1`, which
-keeps the elevated launcher in an administrator-only folder.
+Status: **implemented (A2 backend, P8)** — this memo remains the design
+baseline. Implemented pieces: `aster-launcher.exe` is `asInvoker` (manifest and
+build.rs updated); writable state moved to `%LOCALAPPDATA%\aoostar-rs`;
+`crates/aster-helper` (Rust `windows-sys` LocalSystem service `aoostar-helper`)
+owns HwBridge lifecycle and fixed UART PnP recovery; the pipe uses SDDL
+`PIPE_SDDL` with client session/executable validation and the fixed JSON
+protocol; `Global\AOOSTAR_HW_STATS_SC` is created with `HELPER_SHM_SDDL`
+(SYSTEM/Administrators full, Interactive Users read-only) and HwBridge writes it
+via `--shm-global` while `asterctl` opens it read-only; the A1 install guard
+moved to `crates/aster-helper/src/guard.rs` and checks `--install-service` and
+service startup; `install.ps1` now installs/updates/uninstalls the service
+(`-NoService`, `-NoLaunch`, `-Uninstall`) and migrates old A1 Program Files
+config/logs to LocalAppData; `windows/package-dist.ps1` ships
+`bin\aster-helper.exe` and `launcher.default.toml` with no mutable state.
 
-## Problem statement
+Deviations/remaining from this memo: installer migration also copies old A1
+`logs\` to LocalAppData (in addition to the launcher's own legacy
+`launcher.toml` fallback); helper/HwBridge logs live in
+`%ProgramData%\aoostar-rs\logs\`; the helper IPC/client live in the
+`aster-helper` crate (`src/lib.rs`, `client.rs`, `probe.rs`, `service.rs`);
+code signing/workflow hardening (C) is still deferred; the onboarding/animation
+UI (A2-2) is the next phase. PawnIO/LibreHardwareMonitor in session 0,
+shared-memory visibility and service install/update still require real
+Windows manual QA (see `docs/windows/README.md`).
 
-Today `aster-launcher.exe` is linked with a `requireAdministrator` manifest and
-runs the Tauri/WebView2 UI, config/state handling and its child supervisor
+## Problem statement (pre-A2 / A1 baseline)
+
+Before A2, `aster-launcher.exe` was linked with a `requireAdministrator` manifest
+and ran the Tauri/WebView2 UI, config/state handling and its child supervisor
 (`asterctl.exe`, `aster-sysinfo.exe`, `HwBridge.exe`) in one elevated process
 tree. That was needed for three things:
 
@@ -247,10 +267,15 @@ in session 0, global shared-memory namespace/DACL changes across
 11 with UAC/Defender, and mixed service/launcher versions. Real Windows manual
 QA is required before replacing A1.
 
-## Interim position
+## Implemented position (A2 backend)
 
-Keep A1 (admin-only install directory + startup install guard + `install.ps1`)
-and the B hardening (fixed About link allowlist, absolute `explorer.exe`/
-opener resolution) now. Treat hash pinning as optional defense-in-depth at
-install/service-start, not as a security boundary; implement A2 as the next
-phase to remove administrator rights from the webview/UI process entirely.
+The A2 privilege split is now implemented as recommended above: the
+launcher/`asterctl`/`aster-sysinfo` run `asInvoker`; a single LocalSystem
+`aster-helper` service owns HwBridge and fixed UART PnP recovery; state lives
+in `%LOCALAPPDATA%\aoostar-rs`; the helper install-directory guard (moved from
+A1) protects `--install-service` and service startup; pipe/global-shm DACLs and
+fixed-action protocol are documented in `docs/windows/README.md` and
+`crates/aster-launcher/README.md`. Hash pinning remains unnecessary as a
+boundary; a future C phase can add Authenticode signing and optional
+install-time hash verification as defense-in-depth. Onboarding UI (A2-2) will
+consume `get_setup_status`/`install_helper_service` and `SetupStatusDto`.

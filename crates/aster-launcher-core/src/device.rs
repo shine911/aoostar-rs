@@ -16,12 +16,12 @@
 
 /// AOOSTAR LCD USB UART (mirrors `USB_UART_VID`/`USB_UART_PID` in
 /// `asterctl-lcd`).
-pub(crate) const AOOSTAR_UART_VID: u16 = 0x416;
-pub(crate) const AOOSTAR_UART_PID: u16 = 0x90A1;
+pub const AOOSTAR_UART_VID: u16 = 0x416;
+pub const AOOSTAR_UART_PID: u16 = 0x90A1;
 
 /// True if `instance` is an instance of the given USB VID/PID. Device
 /// instance IDs look like `USB\VID_0416&PID_90A1\6&2a1b3c&0&1`.
-pub(crate) fn is_our_instance(instance: &str, vid: u16, pid: u16) -> bool {
+pub fn is_our_instance(instance: &str, vid: u16, pid: u16) -> bool {
     let prefix = format!("USB\\VID_{vid:04X}&PID_{pid:04X}");
     let upper = instance.to_ascii_uppercase();
     // Anchor on the `\` after the prefix so only the device node itself
@@ -32,7 +32,7 @@ pub(crate) fn is_our_instance(instance: &str, vid: u16, pid: u16) -> bool {
 
 /// Why a device re-enumeration failed. `CONFIGRET` values are `u32`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RestartFailure {
+pub enum RestartFailure {
     /// Device not present / could not be located.
     NotPresent,
     /// `CM_Reset_Device` failed with this CONFIGRET. Deliberately NOT
@@ -51,7 +51,7 @@ pub(crate) enum RestartFailure {
 /// Which mechanism successfully re-enumerated the device (logged by
 /// `power.rs` so the wake path is diagnosable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RestartMethod {
+pub enum RestartMethod {
     /// `CM_Reset_Device` function-level reset (USB port reset): the device
     /// re-enumerates in place, no PnP state machine, no reboot ask.
     Reset,
@@ -228,7 +228,7 @@ pub(crate) fn find_uart_instance(vid: u16, pid: u16) -> Option<String> {
 
 /// Convenience: restart the AOOSTAR LCD UART by VID/PID, if present.
 #[cfg(windows)]
-pub(crate) fn restart_uart(vid: u16, pid: u16) -> Result<RestartMethod, RestartFailure> {
+pub fn restart_uart(vid: u16, pid: u16) -> Result<RestartMethod, RestartFailure> {
     match find_uart_instance(vid, pid) {
         Some(instance) => restart_device(&instance),
         None => Err(RestartFailure::NotPresent),
