@@ -106,7 +106,7 @@ windows_build() {
     echo "== package dist (powershell.exe) =="
     (cd "$REPO_ROOT" && powershell.exe -NoProfile -ExecutionPolicy Bypass -File windows/package-dist.ps1) || return 1
 
-    echo "done. dist\ is ready: double-click dist\\aster-launcher.exe."
+    echo "done. dist\ is ready (includes install.ps1). From an elevated PowerShell: .\dist\install.ps1"
 }
 
 linux_packages() {

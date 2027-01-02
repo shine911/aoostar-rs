@@ -108,34 +108,87 @@ described above, assemble a self-contained folder:
 .\windows\package-dist.ps1
 ```
 
-This creates `dist\` containing `aster-launcher.exe` and everything it needs:
+This creates `dist\` containing `aster-launcher.exe`, `install.ps1`, and everything it needs:
 the other 2 Rust binaries (in `dist\bin\`), `hwbridge\`, `cfg\`, `fonts\`,
 and a default `launcher.toml`. The Tauri frontend is embedded in
 `aster-launcher.exe`, so no web assets are copied. It checks that
 `crates\aster-launcher\ui\dist\index.html` exists and reports if the
-frontend was not built. The `dist\` folder can be run in place or
-copied/zipped to another machine. Re-running the script keeps an existing
+frontend was not built. The `dist\` folder can be zipped for release or
+installed with `install.ps1`. Re-running the script keeps an existing
 `dist\launcher.toml` and `dist\logs\`, so your edits and logs survive a
 rebuild; quit a running `aster-launcher.exe` first, or the script will stop
 with an error.
 
-> **Security: put `dist\` somewhere only Administrators can write.**
+> **Security: install under an administrator-only folder.**
 > `aster-launcher.exe` elevates once and its 3 children inherit that Administrator token, so
-> *every* file under `dist\` — the binaries in `bin\`, `hwbridge\*.exe`/`*.dll`, and the paths
-> named in `launcher.toml` — effectively runs with full Administrator rights. If `dist\` lives in
-> a user-writable location such as `Downloads\`, `Desktop\`, or anywhere under your profile, any
-> non-elevated process (or malware running as your user) can replace those files and get a free
-> elevation the next time you start the launcher. Install it under `C:\Program Files\` (or another
-> directory whose ACL grants write access only to Administrators) and keep it there.
+> *every* file under the install folder — the binaries in `bin\`, `hwbridge\*.exe`/`*.dll`, and
+> the paths named in `launcher.toml` — effectively runs with full Administrator rights. If it
+> lives in a user-writable location such as `Downloads\`, `Desktop\`, or anywhere under your
+> profile, any non-elevated process (or malware running as your user) can replace those files and
+> get a free elevation the next time you start the launcher. Always install with `install.ps1`
+> (default `C:\Program Files\AOOSTAR LCD`), which also locks down the folder ACL; the launcher's
+> startup guard refuses to run elevated from a user-writable folder.
 
-Double-click `dist\aster-launcher.exe` to start `aster-sysinfo`, `asterctl`, and `hwbridge` as
-hidden background processes — no console windows, no manually starting 3 separate tools.
-Windows will show a single Administrator prompt (hwbridge needs it to read hardware sensors,
-and the other 2 inherit the same elevated process so nothing else needs its own prompt). A tray
-icon appears once running. **Left-click the tray icon** to open/focus the control window; the
-**right-click tray menu contains only Quit**. Closing the window hides it to the tray while the
-supervisor and children keep running. A second launch focuses the existing window via the Tauri
-single-instance plugin instead of starting another supervisor.
+### Installing with install.ps1
+
+1. Extract the release zip (`aster-launcher.exe`, `install.ps1`, `bin\`, `hwbridge\`, `cfg\`,
+   `fonts\`, `launcher.toml`).
+2. Open an elevated PowerShell (Run as administrator) in the extracted folder and run:
+
+   ```powershell
+   .\install.ps1
+   ```
+
+   Options: `-Source <folder>` (default: the script's folder), `-Destination <folder>` (default:
+   `C:\Program Files\AOOSTAR LCD`) and `-NoLaunch` (install without starting the app).
+
+   The installer requires an elevated Administrator PowerShell and refuses to run while
+   `aster-launcher.exe` is running. It validates the source tree, preserves an existing
+   `launcher.toml` and `logs\` on updates, copies the complete tree (including `install.ps1`) and
+   ensures `cfg\sensors` exists. It then locks the destination using locale-independent well-known
+   SIDs: SYSTEM (`S-1-5-18`) and Administrators (`S-1-5-32-544`) get Full control, Users
+   (`S-1-5-32-545`) gets Read + Execute, inherited ACEs are removed on the destination and every
+   file/subfolder is reset to inherit only that locked-down ACL; Administrators is set as the owner,
+   and the installer verifies owner/rules on every item. Finally it starts the installed
+   `aster-launcher.exe` unless `-NoLaunch` was passed (never starting a second instance if one is
+   already running).
+3. The launcher starts `aster-sysinfo`, `asterctl`, and `hwbridge` as hidden background processes
+   — no console windows, no manually starting 3 separate tools. Windows shows a single
+   Administrator prompt (hwbridge needs it to read hardware sensors, and the other 2 inherit the
+   same elevated process). A tray icon appears once running. **Left-click the tray icon** to
+   open/focus the control window; the **right-click tray menu contains only Quit**. Closing the
+   window hides it to the tray while the supervisor and children keep running. A second launch
+   focuses the existing window via the Tauri single-instance plugin instead of starting another
+   supervisor.
+
+### Startup install guard
+
+`aster-launcher.exe` runs `src/install_guard.rs` as the very first operation in `main()`, before
+WebView2 detection, Tauri setup, logging or any config/file write. It refuses to start (native
+message box titled **AOOSTAR LCD - unsafe installation folder**, exit code 1, no log/config
+writes) when:
+
+- the installation directory (determined from `current_exe()`) or any checked path/ancestor is a
+  symlink, junction or other reparse point;
+- the directory, required subdirectories (`bin`, `hwbridge`, `hwbridge\lib`, `cfg`, `fonts`) or
+  key executables (`aster-launcher.exe`, `bin\aster-sysinfo.exe`, `bin\asterctl.exe`,
+  `hwbridge\HwBridge.exe`) are missing (or not the expected directory/file type);
+- an object's owner is not one of the trusted SIDs: Administrators (`S-1-5-32-544`),
+  LocalSystem (`S-1-5-18`) or TrustedInstaller
+  (`S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464`) — an owner can rewrite the
+  DACL;
+- a DACL is NULL, or any allow ACE grants write/delete/modify rights (FILE_WRITE_DATA,
+  FILE_APPEND_DATA, FILE_WRITE_EA, FILE_WRITE_ATTRIBUTES, DELETE, FILE_DELETE_CHILD, WRITE_DAC,
+  WRITE_OWNER, GENERIC_WRITE, GENERIC_ALL or ACCESS_SYSTEM_SECURITY) to a non-trusted SID.
+  Object/callback allow ACEs are rejected fail-closed; deny/audit/label ACEs are ignored.
+
+It checks `base_dir`, the required directories/executables, the running executable and every
+existing file/subfolder recursively (so a per-file ACE on `hwbridge\lib\*.dll`, `launcher.toml`,
+`HwBridge.exe.config`, etc. cannot slip through). If you copy `dist\` manually instead of using
+`install.ps1`, it must still be in an administrator-only folder with a safe owner/DACL; running
+`aster-launcher.exe` from Downloads/Desktop or a folder with inherited user-write permissions is
+refused. The guard and `install.ps1` are the interim A1 mitigation; the planned remove-elevation
+design is in [privilege-split.md](privilege-split.md).
 
 The fixed 920×660 control window has three tabs ([screenshots](../../README.md#screenshots)):
 **Home** (theme cards with preview thumbnails — Default, Cyberpunk, Interstellar, Cartoon;
@@ -143,18 +196,21 @@ selecting is preview only until **Save** — refresh interval 2/5/10/30 s, displ
 Save/Discard), **Logs** (child status for aster-sysinfo / asterctl / hwbridge, **Open logs
 folder**, and the last 200 lines of `launcher.log` with auto-refresh while visible), and
 **About** (authors, license/source links, and a confirmed **Quit application** button).
-**Save** applies only changed settings: it writes them back to `dist\launcher.toml`
-(comment-preserving) and restarts only the affected child (`aster-sysinfo`/`hwbridge` for refresh
-time, `asterctl` for theme); errors are shown in the UI and state is refreshed from the backend.
-**Discard changes** resets the draft to the applied values.
+**Save** applies only changed settings: it writes them back to the install folder's
+`launcher.toml` (comment-preserving) and restarts only the affected child
+(`aster-sysinfo`/`hwbridge` for refresh time, `asterctl` for theme); errors are shown in the UI
+and state is refreshed from the backend. **Discard changes** resets the draft to the applied
+values.
 
 Tray **Quit** and the window Quit button both run the shared shutdown: blank the LCD, wait for
 `asterctl` to apply it, stop all children, and exit. If the tray icon cannot be created (for
 example a broken session), the window is shown as a fallback instead of leaving an invisible
 process.
 
-Edit `dist\launcher.toml` to change the monitor config file name or the sensor refresh interval,
-then restart `aster-launcher.exe` to apply hand edits. `refresh_time` sets the refresh interval in
+Edit the install folder's `launcher.toml` (for example
+`C:\Program Files\AOOSTAR LCD\launcher.toml`) to change the monitor config file name or the
+sensor refresh interval, then restart `aster-launcher.exe` to apply hand edits (the file is
+admin-only writable, so edit from an elevated editor). `refresh_time` sets the refresh interval in
 seconds for *both* `aster-sysinfo` and `hwbridge`; allowed values are 2, 5, 10, or 30 (default 5).
 The legacy per-process keys `sysinfo_refresh` / `hwbridge_refresh` still work when `refresh_time`
 is not set. Choices changed in the control window are persisted automatically.
@@ -172,9 +228,10 @@ mutually exclusive modes:
   turns on. The display state is detected via the `GUID_CONSOLE_DISPLAY_STATE` power-setting
   notification, which also covers idle-blank transitions that never enter system sleep.
 
-The choice is persisted as `display_mode = "on" | "off" | "follow"` in `dist\launcher.toml`
-(survives restarts; the key is optional — when absent the LCD stays on). Internally the launcher
-writes the mode to `dist\cfg\display.state`, which `asterctl --display-state` polls on every refresh.
+The choice is persisted as `display_mode = "on" | "off" | "follow"` in the install folder's
+`launcher.toml` (survives restarts; the key is optional — when absent the LCD stays on).
+Internally the launcher writes the mode to `<install>\cfg\display.state`, which
+`asterctl --display-state` polls on every refresh.
 
 **The LCD always turns off when the launcher stops.** The launcher's background state thread touches
 `display.state` roughly every 2 seconds as a heartbeat (only its timestamp; the `on`/`off` content is
@@ -186,14 +243,15 @@ stop with it immediately (they run in a kill-on-close Job Object), so a relaunch
 two sets of sensor processes; `asterctl` is left out on purpose so it can blank the LCD first, then
 it exits on its own.
 
-Each process's own output goes to `dist\logs\aster-sysinfo.log`, `dist\logs\asterctl.log`, and
-`dist\logs\hwbridge.log`; these are truncated at every launcher start, so a log always covers just
-the current run. A log that grows past 5 MB is moved to `<name>.log.1` (replacing the previous `.1`)
-— `launcher.log` at launcher start, a child's log whenever that child is (re)started — so the logs
-stay bounded on a machine that runs for weeks. If a process crashes while the launcher is running,
-it is automatically restarted and a marker line is appended to its log. The launcher's own problems
-(e.g. it could not create the tray icon or WebView2 is missing) go to `dist\logs\launcher.log` /
-the startup message box.
+Each process's own output goes to the install folder's `logs\aster-sysinfo.log`,
+`logs\asterctl.log`, and `logs\hwbridge.log` (`dist\logs\` when running a portable `dist\`);
+these are truncated at every launcher start, so a log always covers just the current run. A log
+that grows past 5 MB is moved to `<name>.log.1` (replacing the previous `.1`) — `launcher.log` at
+launcher start, a child's log whenever that child is (re)started — so the logs stay bounded on a
+machine that runs for weeks. If a process crashes while the launcher is running, it is
+automatically restarted and a marker line is appended to its log. The launcher's own problems
+(e.g. it could not create the tray icon or WebView2 is missing) go to `logs\launcher.log` / the
+startup message box.
 
 Only one launcher can run at a time: the Tauri single-instance plugin (named mutex + activation
 window) forwards a second launch to the running instance, which shows/focuses the control window

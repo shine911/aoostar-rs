@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { LinkId } from '../types';
   import { t } from '../i18n';
   import avatarZehnm from '../../assets/avatars/zehnm.png';
   import avatarShine911 from '../../assets/avatars/shine911.jpg';
@@ -6,24 +7,32 @@
 
   let {
     onRequestQuit,
-    onOpenUrl,
+    onOpenLink,
   }: {
     onRequestQuit: () => void;
-    onOpenUrl: (url: string) => void;
+    onOpenLink: (link: LinkId) => void;
   } = $props();
 
-  const REPOSITORY_URL = 'https://github.com/shine911/aoostar-rs';
-  const ISSUES_URL = `${REPOSITORY_URL}/issues`;
-  const RELEASES_URL = `${REPOSITORY_URL}/releases`;
-  const LICENSE_MIT_URL = `${REPOSITORY_URL}/blob/main/LICENSE-MIT`;
-  const LICENSE_APACHE_URL = `${REPOSITORY_URL}/blob/main/LICENSE-APACHE`;
+  // Display-only hrefs for the anchors; clicks send the fixed link ID to the
+  // Rust `open_link` command (which maps IDs to hardcoded URLs).
+  const LINK_HREFS: Record<LinkId, string> = {
+    repo: 'https://github.com/shine911/aoostar-rs',
+    issues: 'https://github.com/shine911/aoostar-rs/issues',
+    releases: 'https://github.com/shine911/aoostar-rs/releases',
+    license_mit: 'https://github.com/shine911/aoostar-rs/blob/main/LICENSE-MIT',
+    license_apache: 'https://github.com/shine911/aoostar-rs/blob/main/LICENSE-APACHE',
+    upstream: 'https://github.com/zehnm/aoostar-rs',
+    profile_shine911: 'https://github.com/shine911',
+    profile_zehnm: 'https://github.com/zehnm',
+    profile_modhack: 'https://github.com/modhack',
+  };
 
   const PEOPLE = [
     {
       id: 'zehnm',
       name: 'Markus Zehnder (zehnm)',
       handle: 'github.com/zehnm/aoostar-rs',
-      url: 'https://github.com/zehnm/aoostar-rs',
+      link: 'upstream',
       avatar: avatarZehnm,
       roleKey: 'about.roles.zehnm',
     },
@@ -31,7 +40,7 @@
       id: 'shine911',
       name: 'Huỳnh Đình Quí (shine911)',
       handle: 'github.com/shine911',
-      url: 'https://github.com/shine911',
+      link: 'profile_shine911',
       avatar: avatarShine911,
       roleKey: 'about.roles.shine911',
     },
@@ -39,15 +48,22 @@
       id: 'modhack',
       name: 'Modhack',
       handle: 'github.com/modhack',
-      url: 'https://github.com/modhack',
+      link: 'profile_modhack',
       avatar: avatarModhack,
       roleKey: 'about.roles.modhack',
     },
-  ] as const;
+  ] as const satisfies readonly {
+    id: string;
+    name: string;
+    handle: string;
+    link: LinkId;
+    avatar: string;
+    roleKey: string;
+  }[];
 
-  function handleLinkClick(event: MouseEvent, url: string) {
+  function handleLinkClick(event: MouseEvent, link: LinkId) {
     event.preventDefault();
-    onOpenUrl(url);
+    onOpenLink(link);
   }
 
   function handleLinkAuxClick(event: MouseEvent) {
@@ -72,9 +88,9 @@
                 {$t(person.roleKey)} ·
                 <a
                   class="inline-link"
-                  href={person.url}
+                  href={LINK_HREFS[person.link]}
                   rel="noopener noreferrer"
-                  onclick={(event) => handleLinkClick(event, person.url)}
+                  onclick={(event) => handleLinkClick(event, person.link)}
                   onauxclick={handleLinkAuxClick}
                 >
                   {person.handle}
@@ -105,9 +121,9 @@
         <div class="link-pills">
           <a
             class="pill-link"
-            href={LICENSE_MIT_URL}
+            href={LINK_HREFS.license_mit}
             rel="noopener noreferrer"
-            onclick={(event) => handleLinkClick(event, LICENSE_MIT_URL)}
+            onclick={(event) => handleLinkClick(event, 'license_mit')}
             onauxclick={handleLinkAuxClick}
           >
             LICENSE-MIT
@@ -119,9 +135,9 @@
           </a>
           <a
             class="pill-link"
-            href={LICENSE_APACHE_URL}
+            href={LINK_HREFS.license_apache}
             rel="noopener noreferrer"
-            onclick={(event) => handleLinkClick(event, LICENSE_APACHE_URL)}
+            onclick={(event) => handleLinkClick(event, 'license_apache')}
             onauxclick={handleLinkAuxClick}
           >
             LICENSE-APACHE
@@ -140,9 +156,9 @@
         <div class="link-pills">
           <a
             class="pill-link"
-            href={REPOSITORY_URL}
+            href={LINK_HREFS.repo}
             rel="noopener noreferrer"
-            onclick={(event) => handleLinkClick(event, REPOSITORY_URL)}
+            onclick={(event) => handleLinkClick(event, 'repo')}
             onauxclick={handleLinkAuxClick}
           >
             {$t('about.repository')}
@@ -154,9 +170,9 @@
           </a>
           <a
             class="pill-link"
-            href={ISSUES_URL}
+            href={LINK_HREFS.issues}
             rel="noopener noreferrer"
-            onclick={(event) => handleLinkClick(event, ISSUES_URL)}
+            onclick={(event) => handleLinkClick(event, 'issues')}
             onauxclick={handleLinkAuxClick}
           >
             {$t('about.issues')}
@@ -168,9 +184,9 @@
           </a>
           <a
             class="pill-link"
-            href={RELEASES_URL}
+            href={LINK_HREFS.releases}
             rel="noopener noreferrer"
-            onclick={(event) => handleLinkClick(event, RELEASES_URL)}
+            onclick={(event) => handleLinkClick(event, 'releases')}
             onauxclick={handleLinkAuxClick}
           >
             {$t('about.releases')}

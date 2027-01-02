@@ -54,10 +54,12 @@ the system dark/light theme.
 
 **Platforms and permissions**
 
-- **Windows 10/11 x64** — portable elevated distribution: `aster-launcher.exe`
-  and its helpers run elevated after one UAC prompt; `HwBridge.exe` adds
-  CPU/GPU/motherboard sensors via PawnIO, and the WebView2 Evergreen runtime is
-  required.
+- **Windows 10/11 x64** — elevated distribution installed with `install.ps1`
+  into an administrator-only folder (`C:\Program Files\AOOSTAR LCD` by
+  default): `aster-launcher.exe` and its helpers run elevated after one UAC
+  prompt, and a startup guard refuses to start from user-writable folders such
+  as Downloads or Desktop. `HwBridge.exe` adds CPU/GPU/motherboard sensors via
+  PawnIO, and the WebView2 Evergreen runtime is required.
 - **Linux** — KDE Plasma 5/6 tray application for X11 and Wayland (requires
   WebKitGTK 4.1 and GTK3) that runs as the desktop user, using a udev
   `uaccess` rule for the LCD UART; no root daemon or autostart service is
@@ -69,7 +71,7 @@ the system dark/light theme.
 
 | Platform | Download or install | Start command |
 | --- | --- | --- |
-| Windows 10/11 x64 | `*-windows-x64.zip` from Releases | `aster-launcher.exe` |
+| Windows 10/11 x64 | `*-windows-x64.zip` from Releases (run `install.ps1`) | `aster-launcher.exe` |
 | Debian/Ubuntu | `.deb` from Releases | `aster-launcher` |
 | Fedora/RHEL-family | `.rpm` from Releases | `aster-launcher` |
 | Arch Linux | Build `linux/PKGBUILD` | `aster-launcher` |
@@ -95,8 +97,9 @@ service.
 - **Logs and troubleshooting** — open **Logs** for child health, the launcher
   log tail, and **Open logs folder**. The viewer auto-refreshes every 4 s while
   the window is visible; `launcher.log` and the per-child logs live in the logs
-  folder (`dist\logs\` on Windows, `$XDG_STATE_HOME/aoostar-rs/logs/` on
-  Linux).
+  folder (the install folder's `logs\` on Windows, e.g.
+  `C:\Program Files\AOOSTAR LCD\logs\`; `$XDG_STATE_HOME/aoostar-rs/logs/`
+  on Linux).
 - **Quit** — tray **Quit** and the About tab's **Quit application** button
   (with confirmation) run the same shared shutdown: blank the LCD, wait briefly
   for `asterctl` to apply it, stop the child processes, join their watchers and
@@ -107,9 +110,20 @@ service.
 
 1. Download the latest `aoostar-rs-*-windows-x64.zip` from
    [Releases](https://github.com/shine911/aoostar-rs/releases) and extract it.
-2. Move the extracted files to an Administrator-writable directory such as
-   `C:\Program Files\AOOSTAR LCD`. Do not run it from a user-writable folder:
-   the launcher and its children run elevated.
+2. Open an **elevated PowerShell** (Run as administrator) in the extracted
+   folder and run the installer:
+
+   ```powershell
+   .\install.ps1
+   ```
+
+   It installs to `C:\Program Files\AOOSTAR LCD` by default (pass
+   `-Destination <path>` to change it, or `-NoLaunch` to skip starting the app),
+   copies the complete dist tree, preserves an existing `launcher.toml` and
+   `logs\` on updates, and locks the install folder's permissions to
+   Administrators/SYSTEM (full control) and Users (read + execute). Re-running
+   it updates the installation; quit a running `aster-launcher.exe` first.
+   `install.ps1` is also at the root of the zip.
 3. Install the **Microsoft Edge WebView2 Runtime** if it is missing. Windows 11
    and up-to-date Windows 10 normally include the Evergreen runtime
    automatically. If it is missing, `aster-launcher.exe` shows a message box
@@ -121,22 +135,28 @@ service.
 4. Download and install [PawnIO](https://pawnio.eu/) before starting if you
    need CPU/GPU/motherboard temperatures and GPU load. Basic LCD control and
    system sensors work without it.
-5. Start `aster-launcher.exe` and approve the Administrator prompt. Left-click
-   the tray icon to open the control window; use the tray menu or the About
-   tab's **Quit application** button to quit.
+5. Start `aster-launcher.exe` from the install folder (the installer starts it
+   unless `-NoLaunch` was passed) and approve the Administrator prompt.
+   Left-click the tray icon to open the control window; use the tray menu or the
+   About tab's **Quit application** button to quit.
 
-The portable `dist\` layout is unchanged: `aster-launcher.exe` at the root,
+The launcher and its children run elevated, so the **startup guard refuses to
+start** from a user-writable folder such as `Downloads` or `Desktop` (native
+error before any log/config write). Always install through `install.ps1` or
+copy the files into an administrator-only folder.
+
+The portable `dist\` layout contains `aster-launcher.exe`, `install.ps1`,
 `bin\aster-sysinfo.exe`, `bin\asterctl.exe`, `hwbridge\` (including
 `HwBridge.exe`, config, native DLLs, licenses), `cfg\`, `fonts\`, and
 `launcher.toml`. The Tauri frontend is embedded in `aster-launcher.exe`, so no
 extra web assets are copied. Re-running `windows\package-dist.ps1` preserves
 an existing `dist\launcher.toml` and `dist\logs\`.
 
-The UI writes theme, refresh time and display mode back to `dist\launcher.toml`
-(comment-preserving), and hand edits take effect after restarting
-`aster-launcher.exe`. Logs are in `logs\` (`launcher.log`, `aster-sysinfo.log`,
-`asterctl.log`, `hwbridge.log`). A single elevated instance is enforced; a
-second launch focuses the existing window.
+The UI writes theme, refresh time and display mode back to the install
+folder's `launcher.toml` (comment-preserving), and hand edits take effect after
+restarting `aster-launcher.exe`. Logs are in `logs\` (`launcher.log`,
+`aster-sysinfo.log`, `asterctl.log`, `hwbridge.log`). A single elevated instance
+is enforced; a second launch focuses the existing window.
 
 <details>
 <summary>Build the Windows distribution from source</summary>
@@ -166,9 +186,10 @@ cargo build --release
 
 `windows\package-dist.ps1` checks that `crates\aster-launcher\ui\dist\index.html`
 exists and tells you if the frontend was not built. The complete portable
-installation is written to `dist\`; quit a running `aster-launcher.exe` first.
-The `requireAdministrator` manifest is embedded via `tauri-build` in
-`build.rs`.
+installation (including `install.ps1`) is written to `dist\`; quit a running
+`aster-launcher.exe` first. Install it from an elevated PowerShell with
+`.\dist\install.ps1`. The `requireAdministrator` manifest is embedded via
+`tauri-build` in `build.rs`.
 </details>
 
 ## Debian and Ubuntu

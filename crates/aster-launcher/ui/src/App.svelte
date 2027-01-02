@@ -4,8 +4,8 @@
   import {
     getState,
     onStateChanged,
+    openLink,
     openLogsDir,
-    openUrl,
     quitApp,
     setDisplayMode,
     setRefreshTime,
@@ -16,6 +16,7 @@
     DisplayModeValue,
     Draft,
     DraftChanges,
+    LinkId,
     StateDto,
     TabId,
     ToastMessage,
@@ -243,9 +244,9 @@
     }
   }
 
-  async function openExternal(url: string) {
+  async function openExternalLink(link: LinkId) {
     try {
-      await openUrl(url);
+      await openLink(link);
     } catch (error) {
       showToast('error', translate('toast.openLinkFailed', { error: errorMessage(error) }));
     }
@@ -402,7 +403,7 @@
       {:else}
         <AboutPanel
           onRequestQuit={requestQuit}
-          onOpenUrl={(url) => void openExternal(url)}
+          onOpenLink={(link) => void openExternalLink(link)}
         />
       {/if}
     </main>

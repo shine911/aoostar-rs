@@ -10,11 +10,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `aster-launcher` is now a Tauri v2 application (`tauri 2.13`, `linux-ksni`
   tray backend) with a Svelte 5 + TypeScript + Vite control window (English
-  and Vietnamese, dark/light system theme). The window shows child health,
-  theme cards with preview thumbnails, refresh interval, display mode, launcher
-  log tail, open-logs button, and a confirmed Quit; theme/refresh/display
-  changes are staged and applied together with Save (persisted to
-  `launcher.toml`, affected child restarted), with Reset and error recovery.
+  and Vietnamese, dark/light system theme). The fixed 920x660 window has
+  accessible Home / Logs / About tabs: Home has theme cards with preview
+  thumbnails, refresh interval, display mode, staged Save/Discard and
+  error recovery; Logs has child health tiles, open-logs and an auto-refreshing
+  launcher log tail; About has authors, license/source links and a confirmed
+  Quit. Theme/refresh/display changes persist to `launcher.toml` and
+  restart affected children.
+- Windows `windows\install.ps1`: elevated installer copies `dist\` to
+  `C:\Program Files\AOOSTAR LCD` by default (preserving `launcher.toml` and
+  `logs\` on updates), locks the ACL/owner to SYSTEM + Administrators Full
+  control and Users Read+Execute via well-known SIDs, verifies the ACL, and
+  starts the app unless `-NoLaunch`. `windows\package-dist.ps1` copies it
+  into `dist\` so release zips include it.
+- Windows startup install guard (`src/install_guard.rs`, runs before WebView2,
+  Tauri, logging or any file write): refuses elevated startup when the install
+  folder (or any ancestor/key subdir/file, including `hwbridge\lib\*.dll`) is
+  a reparse point, is owned by a non-trusted SID (must be Administrators,
+  LocalSystem or TrustedInstaller), or has a DACL granting write/delete/ACL/
+  owner/generic-write rights to a non-administrator; shows a native message box
+  and exits non-zero.
+- Windows privilege-split research memo (`docs/windows/privilege-split.md`):
+  evaluates hash pinning vs a LocalSystem helper service for HwBridge/UART
+  recovery as the next security phase (A2, not implemented).
 - Shared `aster-launcher-core` library crate containing config, child
   supervision, display, power/device, logging, path and launcher action logic;
   `aster-launcher` and future UI integrations use it.
@@ -46,6 +64,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `memory_Temperature` now reports the average of the DIMM temperature sensors. It previously
   picked the highest memory "temperature", which is the SPD hub's fixed 85 °C critical-limit
   threshold, so the LCD always showed RAM at 85 °C.
+
+### Security
+- About links no longer expose an arbitrary `open_url(url)` command: `open_link(link)`
+  accepts only fixed IDs mapped to hardcoded repository/license/upstream/contributor
+  GitHub URLs (`repo`, `issues`, `releases`, `license_mit`, `license_apache`, `upstream`,
+  `profile_shine911`, `profile_zehnm`, `profile_modhack`); unknown IDs are rejected and
+  logged. The opener is resolved by absolute path: Windows uses
+  `GetSystemWindowsDirectoryW() + explorer.exe` for both folders and approved URLs (shell
+  handoff instead of `ShellExecuteW` from the elevated process); Linux/macOS use absolute
+  `/usr/bin/xdg-open` / `/usr/bin/open` candidates with an absolute-PATH fallback; no bare
+  opener names are launched.
 
 ### Removed
 - `vendor/tray-item` (old tray menu) and the P0 `crates/tauri-spike` prototype;

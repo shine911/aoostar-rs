@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { DisplayModeValue, StateDto } from './types';
+import type { DisplayModeValue, LinkId, StateDto } from './types';
 
 export const getState = (): Promise<StateDto> => invoke<StateDto>('get_state');
 
@@ -18,7 +18,7 @@ export const tailLog = (lines: number): Promise<string[]> =>
 
 export const openLogsDir = (): Promise<void> => invoke<void>('open_logs_dir');
 
-export const openUrl = (url: string): Promise<void> => invoke<void>('open_url', { url });
+export const openLink = (link: LinkId): Promise<void> => invoke<void>('open_link', { link });
 
 export const quitApp = (): Promise<void> => invoke<void>('quit_app');
 

@@ -5,6 +5,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod commands;
+#[cfg(any(windows, test))]
+mod install_guard;
 mod shutdown;
 mod state;
 mod tray;
@@ -25,6 +27,14 @@ use std::time::Duration;
 use tauri::{Manager, WindowEvent};
 
 fn main() {
+    // Must run before WebView2 checks, Tauri setup, logging or config writes:
+    // refuse to run elevated from an installation folder that non-admins can
+    // modify.
+    #[cfg(windows)]
+    if !install_guard::verify_install_dir() {
+        std::process::exit(1);
+    }
+
     #[cfg(windows)]
     if !webview2::ensure_available() {
         std::process::exit(1);
@@ -56,7 +66,7 @@ fn main() {
             commands::set_display_mode,
             commands::tail_log,
             commands::open_logs_dir,
-            commands::open_url,
+            commands::open_link,
             commands::quit_app,
         ])
         .setup(|app| {

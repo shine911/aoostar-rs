@@ -9,10 +9,13 @@ replaced).
 
 ## Rust architecture / state ownership
 
-- `src/main.rs` — Tauri builder/event loop. Starts the supervisor in `setup`
-  (config load/provision, child specs, `DisplayControl`, watcher threads,
-  Windows power/job wiring), starts the background state-events thread,
-  Linux SIGINT/SIGTERM handler, single-instance plugin and tray.
+- `src/main.rs` — Tauri builder/event loop. On Windows the first call in
+  `main()` is `install_guard::verify_install_dir()` (before WebView2
+  detection, Tauri, logging or any file write); then WebView2 check, Tauri
+  builder/event loop. Starts the supervisor in `setup` (config load/provision,
+  child specs, `DisplayControl`, watcher threads, Windows power/job wiring),
+  starts the background state-events thread, Linux SIGINT/SIGTERM handler,
+  single-instance plugin and tray.
 - `src/state.rs` — `LauncherState` managed state (paths/layout, shared specs,
   child handles, watcher join handles, display control, `quit`/`shutting_down`,
   current theme/refresh atomics, tray availability) and the serde `StateDto`
@@ -21,11 +24,30 @@ replaced).
   for releases (it is deliberately separate from the `0.1.0` crate version).
 - `src/commands.rs` — Tauri commands (`get_state`, `set_theme`,
   `set_refresh_time`, `set_display_mode`, `tail_log`, `open_logs_dir`,
-  `open_url`, `quit_app`). Mutations validate, call
+  `open_link`, `quit_app`). Mutations validate, call
   `aster-launcher-core::actions`, and log failures; on success they emit
-  `state-changed` too. `open_url` only accepts absolute `https://` URLs with a
-  valid host and opens them in the default browser (`xdg-open` / `open` /
-  `ShellExecuteW`).
+  `state-changed` too. `open_link` accepts only fixed link IDs mapped to
+  hardcoded repository/license/upstream/contributor URLs (`repo`, `issues`,
+  `releases`, `license_mit`, `license_apache`, `upstream`, `profile_shine911`,
+  `profile_zehnm`, `profile_modhack`); arbitrary URLs/IDs are rejected and
+  logged. Openers are resolved by absolute path: Windows uses
+  `GetSystemWindowsDirectoryW() + explorer.exe` for both folders and approved
+  links (desktop-shell handoff, no `ShellExecuteW`), Linux/macOS resolve
+  absolute `/usr/bin/xdg-open` / `/usr/bin/open` candidates with an
+  absolute-PATH fallback; no bare opener is spawned.
+- `src/install_guard.rs` (Windows start-up, `cfg(any(windows, test))`) —
+  refuses elevated startup when the install directory or existing entries are
+  reparse points, have an owner outside Administrators/LocalSystem/
+  TrustedInstaller, or have a DACL granting write/delete/ACL/owner/generic
+  rights to a non-trusted SID. Checks `base_dir`, `bin`, `hwbridge`,
+  `hwbridge\lib`, `cfg`, `fonts`, key executables (current exe,
+  `aster-sysinfo.exe`, `asterctl.exe`, `HwBridge.exe`) and all existing files
+  (`hwbridge\lib\*.dll`, config, ...). Required dirs/files missing is also a
+  refusal. On refusal it shows a native `MessageBoxW` ("AOOSTAR LCD - unsafe
+  installation folder") and exits non-zero before any log/config write. Pure
+  helpers (ACE mask predicate, trusted SID list, required path lists, refusal
+  message) are unit-tested cross-platform; see `docs/windows/privilege-split.md`
+  for the A2 privilege-split research.
 - `src/shutdown.rs` — one idempotent `start_shutdown`: `shutting_down.swap`
   guard, `quit = true`, `display.force_off()`, 2 s `QUIT_KILL_GRACE_SECS` grace,
   `kill_all`, join watcher threads, `app.exit(0)`. Runs on a background thread
@@ -60,7 +82,7 @@ ui/
   src/main.ts                        mounts App, initializes locale/title
   src/App.svelte                     applied/draft state, save/reset/error logic, log timer
   src/app.css                        design tokens (dark + light prefers-color-scheme), layout
-  src/lib/api.ts                     typed invoke/listen wrappers (incl. openUrl)
+  src/lib/api.ts                     typed invoke/listen wrappers (incl. openLink)
   src/lib/types.ts                   StateDto / Draft / TabId / command result types
   src/lib/labels.ts                  localized theme/display label helpers + backend fallback
   src/lib/version.ts                 formatAppVersion() — `v<version>` or `dev-channel` fallback
@@ -119,9 +141,10 @@ ui/
 - **About**: static data in `AboutPanel.svelte` (authors in order zehnm,
   shine911, Modhack with bundled avatars from GitHub; dual license MIT OR
   Apache-2.0; source `github.com/shine911/aoostar-rs`; tech chips; thanks and
-  third-party notices). External links use `open_url` (validated `https://`
-  only) so they open in the default browser instead of navigating the webview.
-  The About tab has no hero card, no Author/Upstream badges, and no version.
+  third-party notices). External link clicks send fixed `LinkId` values to
+  `open_link` (never raw URLs) so they open in the default browser via the
+  allowlisted mapping instead of navigating the webview. The About tab has no
+  hero card, no Author/Upstream badges, and no version.
 - **Quit**: the **Quit application** button on the About tab opens the existing
   localized confirmation dialog (Cancel / Quit, Escape cancels) and then
   invokes `quit_app` (tray Quit remains the primary path); both use the same
@@ -238,7 +261,7 @@ Commands (typed wrappers in `ui/src/lib/api.ts`):
 | `set_display_mode` | `{ mode: "on" \| "off" \| "follow" }` | `StateDto` or error string |
 | `tail_log` | `{ lines: u32 }` | `string[]` (max 200 lines, last 512 KiB scanned) |
 | `open_logs_dir` | — | `null` or error string |
-| `open_url` | `{ url: string }` | `null` or error string (only `https://` URLs are accepted) |
+| `open_link` | `{ link: "repo" \| "issues" \| "releases" \| "license_mit" \| "license_apache" \| "upstream" \| "profile_shine911" \| "profile_zehnm" \| "profile_modhack" }` | `null` or error string (unknown IDs reject; URLs are hardcoded in Rust) |
 | `quit_app` | — | `null` (starts shared shutdown) |
 
 Event: `state-changed` with the same `StateDto` payload, emitted every ~2s by
@@ -247,7 +270,7 @@ after successful `set_*` commands. On Linux `set_display_mode("follow")` is
 accepted but normalized to `"on"` by core (matching prior tray behavior).
 Capability `capabilities/default.json` grants `core:default` to the `main`
 window (enough for invoke + `event.listen`), verified in P2/P3; app-local
-commands such as `open_url` need no additional capability.
+commands such as `open_link` need no additional capability.
 
 ## Packaging notes (P4)
 
@@ -262,12 +285,20 @@ commands such as `open_url` need no additional capability.
   exits with code 1 before Tauri starts. The fixed-version runtime is not
   bundled (~150 MB+ tradeoff); the shared Evergreen runtime is updated by
   Microsoft and smaller to distribute.
+- `windows/install.ps1` (elevated) installs/updates the portable tree under
+  `C:\Program Files\AOOSTAR LCD` by default, refuses when
+  `aster-launcher.exe` is running, preserves `launcher.toml` and `logs\` on
+  updates, ensures `cfg\sensors`, locks the ACL/owner using well-known SIDs
+  (SYSTEM/Administrators full control, Users read+execute) with `icacls`, and
+  verifies the ACL/owner on every item. `-NoLaunch` skips starting the app.
 - `windows/package-dist.ps1` checks that `ui/dist/index.html` exists, keeps the
-  portable layout (`aster-launcher.exe`, `bin\`, `hwbridge\`, `cfg\`, `fonts\`,
-  `launcher.toml`) and preserves an existing `launcher.toml`/`logs\`. The Tauri
-  frontend is embedded in `aster-launcher.exe`, so no web assets are copied.
-  `requireAdministrator` remains embedded via `build.rs` (`tauri-build`
-  `WindowsAttributes` with `aster-launcher.manifest` + `aster-launcher.ico`).
+  portable layout (`aster-launcher.exe`, `install.ps1`, `bin\`, `hwbridge\`,
+  `cfg\`, `fonts\`, `launcher.toml`) and preserves an existing
+  `launcher.toml`/`logs\`. The Tauri frontend is embedded in
+  `aster-launcher.exe`, so no web assets are copied. `requireAdministrator`
+  remains embedded via `build.rs` (`tauri-build` `WindowsAttributes` with
+  `aster-launcher.manifest` + `aster-launcher.ico`); the startup guard runs
+  before `webview2::ensure_available()`.
 - `release-windows.yml` (and `build.yml`) set up Node 24, run `npm ci` /
   `npm run build` in `crates/aster-launcher/ui` before cargo; the Windows
   build/package scripts still need manual verification on real Windows (see
@@ -340,13 +371,25 @@ releasing, verify manually:
 **Windows 10/11**
 - [ ] Build/package with Node 20+ (`npm ci && npm run build` before
       `cargo build --release`, then `hwbridge\build.ps1`,
-      `windows\package-dist.ps1`); verify dist layout, preserved
-      `launcher.toml`/logs and manifest (UAC prompt).
+      `windows\package-dist.ps1`); verify `dist\` includes `install.ps1`, and
+      the dist layout, preserved `launcher.toml`/logs and manifest (UAC prompt).
+- [ ] Run `dist\install.ps1` elevated on real Windows: refuses non-elevated
+      and while the launcher is running; copies to Program Files preserving
+      config/logs; ACL/owner verification passes (`icacls` shows SYSTEM +
+      Administrators full, Users read/execute, owner Administrators).
+- [ ] Startup guard on real Windows: launches from Program Files; refuses
+      (native "unsafe installation folder" message box, non-zero exit) when
+      copied to/run from a user-writable folder such as Downloads/Desktop, or
+      when a file/subfolder has a non-admin write ACE/per-file ACE, an
+      untrusted owner or a reparse point; refusal writes no log/config.
+- [ ] About external links open in the default browser de-elevated using the
+      absolute `System32`-adjacent `explorer.exe` path (no ShellExecuteW);
+      `open_link` unknown IDs are rejected and logged; `open_logs_dir` still
+      works.
 - [ ] Missing-WebView2 dialog appears with download URL and exit code 1 on a
       machine/VM without the runtime; normal startup works when installed.
 - [ ] Tray left-click shows/focuses, tray right-click only Quit, close hides,
       second launch focuses existing window, UI tabs/Save/Reset/errors/log
-      tail/About links (default browser)/quit all work elevated; check
-      `ShellExecuteW` link opening on a real Windows elevated session.
+      tail/About links (default browser)/quit all work elevated.
 - [ ] Sleep/resume blanks then re-enumerates the UART; HwBridge sensors show
       healthy status; Quit blanks LCD and leaves no orphaned children.

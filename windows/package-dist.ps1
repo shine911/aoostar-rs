@@ -8,9 +8,10 @@
     aster-launcher, aster-sysinfo, asterctl), and after building
     hwbridge\HwBridge.exe (see docs/windows/README.md). The Tauri frontend is
     embedded in aster-launcher.exe, so no web assets are copied to dist\;
-    copies everything else aster-launcher needs at runtime into dist\, so
-    that folder can be run in place or zipped up and handed to another
-    machine.
+    copies everything else aster-launcher needs at runtime into dist\ plus
+    windows\install.ps1, so that folder can be zipped up and installed with
+    install.ps1 (or copied under an administrator-only folder and run in
+    place).
 
 .EXAMPLE
     .\windows\package-dist.ps1
@@ -82,10 +83,11 @@ New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Dist "bin") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $Dist "hwbridge") | Out-Null
 
-Write-Host "Copying binaries..."
+Write-Host "Copying binaries and installer..."
 Copy-Item (Join-Path $ReleaseDir "aster-launcher.exe") $Dist
 Copy-Item (Join-Path $ReleaseDir "aster-sysinfo.exe") (Join-Path $Dist "bin")
 Copy-Item (Join-Path $ReleaseDir "asterctl.exe") (Join-Path $Dist "bin")
+Copy-Item (Join-Path $RepoRoot "windows\install.ps1") $Dist
 
 Write-Host "Copying hwbridge..."
 # Only what HwBridge.exe needs at runtime: the exe, its config (probes lib\),
@@ -128,4 +130,4 @@ if ($PreserveDir) {
     Remove-Item -Recurse -Force $PreserveDir
 }
 
-Write-Host "dist\ ready. Double-click dist\aster-launcher.exe to run."
+Write-Host "dist\ ready (includes install.ps1). From an elevated PowerShell: .\dist\install.ps1"

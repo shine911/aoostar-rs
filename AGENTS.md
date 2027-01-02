@@ -47,10 +47,12 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
   refresh/theme/display actions (`actions.rs`).
 - `crates/aster-launcher` — Tauri v2 app shell: tray icon with only Quit + left-click window show
   (`tray.rs`), managed supervisor state + snake_case `StateDto` IPC schema (`state.rs`), Tauri commands
-  (`commands.rs`), idempotent shared shutdown (`shutdown.rs`), single-instance via
+  (`commands.rs`; `open_link` fixed About-link allowlist + absolute opener paths), Windows startup install guard
+  (`install_guard.rs`), idempotent shared shutdown (`shutdown.rs`), single-instance via
   `tauri-plugin-single-instance` (`main.rs`), Svelte 5 + TypeScript + Vite frontend (`ui/`, P5; fixed 920x660
   window with Home/Logs/About tabs, draft/save, version constant, external links, JSON i18n en/vi; see
-  `crates/aster-launcher/README.md`). Delegates supervision to
+  `crates/aster-launcher/README.md`). Windows installer is `windows/install.ps1` (included in `dist\`); A2
+  privilege-split research is in `docs/windows/privilege-split.md`. Delegates supervision to
   `aster-launcher-core`; Linux needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, plus Node >=20/npm
   to build `ui/dist` before plain cargo builds.
 - `crates/aster-hwstats` — shared-memory sensor protocol (named region `AOOSTAR_HW_STATS`, two fixed

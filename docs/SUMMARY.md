@@ -31,3 +31,4 @@
 # Development
 
 - [LCD Protocol](lcd_protocol.md)
+- [Windows Privilege Split (A2 memo)](windows/privilege-split.md)

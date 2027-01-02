@@ -5,6 +5,18 @@ export type DisplayModeValue = 'on' | 'off' | 'follow';
 
 export type TabId = 'home' | 'logs' | 'about';
 
+/** Fixed About-tab link IDs accepted by the Rust `open_link` command. */
+export type LinkId =
+  | 'repo'
+  | 'issues'
+  | 'releases'
+  | 'license_mit'
+  | 'license_apache'
+  | 'upstream'
+  | 'profile_shine911'
+  | 'profile_zehnm'
+  | 'profile_modhack';
+
 export interface ThemeOption {
   index: number;
   label: string;

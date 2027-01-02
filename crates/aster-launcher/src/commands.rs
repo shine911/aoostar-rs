@@ -14,6 +14,7 @@ use crate::state::{
 };
 use aster_launcher_core::actions;
 use aster_launcher_core::logging;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, State};
 
 fn log_ipc(state: &LauncherState, message: &str) {
@@ -138,9 +139,9 @@ pub fn open_logs_dir(state: State<'_, LauncherState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn open_url(state: State<'_, LauncherState>, url: String) -> Result<(), String> {
-    open_external_url(&url).inspect_err(|err| {
-        log_ipc(state.inner(), &format!("open_url failed: {err}"));
+pub fn open_link(state: State<'_, LauncherState>, link: String) -> Result<(), String> {
+    open_approved_link(&link).inspect_err(|err| {
+        log_ipc(state.inner(), &format!("open_link failed: {err}"));
     })
 }
 
@@ -150,215 +151,315 @@ pub fn quit_app(app: AppHandle, state: State<'_, LauncherState>) {
     crate::shutdown::start_shutdown(&app);
 }
 
-/// Program used to open a directory in the desktop file manager.
-fn directory_opener_program() -> &'static str {
-    #[cfg(target_os = "windows")]
-    {
-        "explorer"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "open"
-    }
-    #[cfg(target_os = "linux")]
-    {
-        "xdg-open"
-    }
-    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-    {
-        ""
-    }
-}
-
-/// Opens `path` in the OS file manager, creating it first if needed.
-pub fn open_directory(path: &std::path::Path) -> Result<(), String> {
-    std::fs::create_dir_all(path)
-        .map_err(|err| format!("failed to create {}: {err}", path.display()))?;
-    let program = directory_opener_program();
-    if program.is_empty() {
-        return Err("opening directories is not supported on this platform".to_string());
-    }
-    std::process::Command::new(program)
-        .arg(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|err| format!("failed to launch {program} for {}: {err}", path.display()))
-}
-
-/// Validates an external URL passed to `open_url`.
+/// Fixed allowlist of external links the About tab may open.
 ///
-/// Only absolute `https://` URLs with a plausible dotted host are accepted;
-/// this keeps the webview from asking the OS opener to launch `file:`,
-/// `javascript:` or other handler URLs. Returns the trimmed URL.
-pub fn validate_external_url(url: &str) -> Result<String, String> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return Err("URL must not be empty".to_string());
-    }
-    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("URL must not contain whitespace or control characters".to_string());
-    }
-    let is_https = trimmed
-        .get(..8)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("https://"));
-    if !is_https {
-        return Err(format!(
-            "unsupported URL {url:?}: only https:// links can be opened"
-        ));
-    }
-    let rest = &trimmed[8..];
-    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let host = &rest[..host_end];
-    let (hostname, port) = match host.split_once(':') {
-        Some((hostname, port)) => (hostname, Some(port)),
-        None => (host, None),
-    };
-    let valid_port =
-        port.is_none_or(|port| !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()));
-    if hostname.is_empty()
-        || !hostname.contains('.')
-        || hostname.starts_with('.')
-        || hostname.ends_with('.')
-        || hostname.contains("..")
-        || !hostname
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
-        || !valid_port
-    {
-        return Err(format!("URL {url:?} has no valid host"));
-    }
-    Ok(trimmed.to_string())
+/// The webview only sends one of these stable IDs; it can never pass an
+/// arbitrary URL or path to the OS opener. Keep this set limited to the
+/// project repository, its license files, the upstream repository and the
+/// contributors' GitHub profiles.
+pub const LINK_TARGETS: [(&str, &str); 9] = [
+    ("repo", "https://github.com/shine911/aoostar-rs"),
+    ("issues", "https://github.com/shine911/aoostar-rs/issues"),
+    (
+        "releases",
+        "https://github.com/shine911/aoostar-rs/releases",
+    ),
+    (
+        "license_mit",
+        "https://github.com/shine911/aoostar-rs/blob/main/LICENSE-MIT",
+    ),
+    (
+        "license_apache",
+        "https://github.com/shine911/aoostar-rs/blob/main/LICENSE-APACHE",
+    ),
+    ("upstream", "https://github.com/zehnm/aoostar-rs"),
+    ("profile_shine911", "https://github.com/shine911"),
+    ("profile_zehnm", "https://github.com/zehnm"),
+    ("profile_modhack", "https://github.com/modhack"),
+];
+
+/// Resolves an About-tab link ID to its hardcoded URL.
+pub fn resolve_link_target(link: &str) -> Result<&'static str, String> {
+    LINK_TARGETS
+        .iter()
+        .find(|(id, _)| *id == link)
+        .map(|(_, url)| *url)
+        .ok_or_else(|| format!("unknown link id {link:?}; only fixed About links can be opened"))
 }
 
-/// Program used to open an external URL in the default browser on platforms
-/// with a command-line opener (Windows uses `ShellExecuteW` instead).
+/// Program used to hand folders and approved links to the desktop shell.
+///
+/// Windows uses the absolute `%SystemRoot%\explorer.exe` path (never a bare
+/// `explorer`): the elevated launcher asks the existing desktop shell to open
+/// folders and URLs so they are handled de-elevated. Linux/macOS resolve an
+/// absolute opener path (`/usr/bin/xdg-open`, `/usr/bin/open`, ...) with a
+/// careful absolute-PATH fallback for non-standard prefixes such as NixOS.
+#[cfg(target_os = "windows")]
+fn directory_opener_program() -> Result<PathBuf, String> {
+    let windows_dir = system_windows_directory()?;
+    let explorer = windows_dir.join("explorer.exe");
+    if !explorer.is_file() {
+        return Err(format!("cannot find {}", explorer.display()));
+    }
+    Ok(explorer)
+}
+
+#[cfg(target_os = "macos")]
+const OPENER_CANDIDATES: &[&str] = &["/usr/bin/open"];
+#[cfg(target_os = "macos")]
+const OPENER_FALLBACK_NAME: &str = "open";
+
+#[cfg(target_os = "linux")]
+const OPENER_CANDIDATES: &[&str] = &[
+    "/usr/bin/xdg-open",
+    "/usr/local/bin/xdg-open",
+    "/bin/xdg-open",
+];
+#[cfg(target_os = "linux")]
+const OPENER_FALLBACK_NAME: &str = "xdg-open";
+
 #[cfg(not(target_os = "windows"))]
-fn url_opener_program() -> &'static str {
-    #[cfg(target_os = "macos")]
-    {
-        "open"
-    }
-    #[cfg(target_os = "linux")]
-    {
-        "xdg-open"
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        ""
-    }
+fn directory_opener_program() -> Result<PathBuf, String> {
+    let path_env = std::env::var_os("PATH");
+    resolve_program_from(
+        OPENER_CANDIDATES,
+        OPENER_FALLBACK_NAME,
+        path_env.as_deref(),
+    )
+    .ok_or_else(|| {
+        format!(
+            "could not find {OPENER_FALLBACK_NAME} in {OPENER_CANDIDATES:?} or an absolute PATH directory"
+        )
+    })
 }
 
-/// Opens a validated external URL in the user's default browser.
-pub fn open_external_url(url: &str) -> Result<(), String> {
-    let url = validate_external_url(url)?;
-    #[cfg(target_os = "windows")]
-    {
-        shell_execute_open(&url)
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let program = url_opener_program();
-        if program.is_empty() {
-            return Err("opening URLs is not supported on this platform".to_string());
+/// Resolves an absolute opener: existing absolute candidates first, then
+/// absolute entries of `PATH` (relative PATH entries are ignored).
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+fn resolve_program_from(
+    candidates: &[&str],
+    fallback_name: &str,
+    path_env: Option<&std::ffi::OsStr>,
+) -> Option<PathBuf> {
+    for candidate in candidates {
+        let path = PathBuf::from(candidate);
+        if path.is_file() {
+            return Some(path);
         }
-        std::process::Command::new(program)
-            .arg(&url)
-            .spawn()
-            .map(|_| ())
-            .map_err(|err| format!("failed to launch {program} for {url}: {err}"))
     }
+    let path_env = path_env?;
+    for dir in std::env::split_paths(path_env) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join(fallback_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 #[cfg(target_os = "windows")]
 #[allow(unsafe_code)]
-fn shell_execute_open(url: &str) -> Result<(), String> {
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+fn system_windows_directory() -> Result<PathBuf, String> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
 
-    let target: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: `target` is a valid NUL-terminated UTF-16 URL that outlives the
-    // call; null verb/parameters/directory/hwnd are accepted by ShellExecuteW.
-    let result = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            std::ptr::null(),
-            target.as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        )
-    };
-    if (result as isize) > 32 {
-        Ok(())
-    } else {
-        Err(format!(
-            "ShellExecuteW failed to open {url} (code {})",
-            result as isize
-        ))
+    let mut buffer = vec![0u16; 260];
+    loop {
+        // SAFETY: `buffer` is valid for writes of `buffer.len()` UTF-16 units.
+        let len = unsafe { GetSystemWindowsDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) };
+        if len == 0 {
+            return Err("GetSystemWindowsDirectoryW failed".to_string());
+        }
+        let len = len as usize;
+        if len < buffer.len() {
+            let path = String::from_utf16_lossy(&buffer[..len]);
+            if path.is_empty() {
+                return Err("GetSystemWindowsDirectoryW returned an empty path".to_string());
+            }
+            return Ok(PathBuf::from(path));
+        }
+        buffer.resize(len + 1, 0);
     }
+}
+
+/// Opens `path` in the OS file manager, creating it first if needed.
+pub fn open_directory(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path)
+        .map_err(|err| format!("failed to create {}: {err}", path.display()))?;
+    let program = directory_opener_program()?;
+    std::process::Command::new(&program)
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| {
+            format!(
+                "failed to launch {} for {}: {err}",
+                program.display(),
+                path.display()
+            )
+        })
+}
+
+/// Opens an allowlisted About-tab link in the default browser.
+pub fn open_approved_link(link: &str) -> Result<(), String> {
+    let target = resolve_link_target(link)?;
+    let program = directory_opener_program()?;
+    std::process::Command::new(&program)
+        .arg(target)
+        .spawn()
+        .map(|_| ())
+        .map_err(|err| {
+            format!(
+                "failed to launch {} for link {link:?}: {err}",
+                program.display()
+            )
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::OsString;
 
     #[test]
-    fn directory_opener_program_is_known() {
-        let program = directory_opener_program();
-        if cfg!(target_os = "linux") {
-            assert_eq!(program, "xdg-open");
-        } else if cfg!(windows) {
-            assert_eq!(program, "explorer");
-        } else if cfg!(target_os = "macos") {
-            assert_eq!(program, "open");
+    fn link_targets_are_the_fixed_about_allowlist() {
+        assert_eq!(
+            LINK_TARGETS,
+            [
+                ("repo", "https://github.com/shine911/aoostar-rs"),
+                ("issues", "https://github.com/shine911/aoostar-rs/issues"),
+                (
+                    "releases",
+                    "https://github.com/shine911/aoostar-rs/releases"
+                ),
+                (
+                    "license_mit",
+                    "https://github.com/shine911/aoostar-rs/blob/main/LICENSE-MIT"
+                ),
+                (
+                    "license_apache",
+                    "https://github.com/shine911/aoostar-rs/blob/main/LICENSE-APACHE"
+                ),
+                ("upstream", "https://github.com/zehnm/aoostar-rs"),
+                ("profile_shine911", "https://github.com/shine911"),
+                ("profile_zehnm", "https://github.com/zehnm"),
+                ("profile_modhack", "https://github.com/modhack"),
+            ]
+        );
+        for (_, url) in LINK_TARGETS {
+            assert!(url.starts_with("https://github.com/"));
+            assert!(!url.chars().any(|c| c.is_whitespace() || c.is_control()));
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
     #[test]
-    fn url_opener_program_is_known() {
-        let program = url_opener_program();
-        if cfg!(target_os = "linux") {
-            assert_eq!(program, "xdg-open");
-        } else if cfg!(target_os = "macos") {
-            assert_eq!(program, "open");
+    fn resolve_link_target_accepts_allowlist_and_rejects_everything_else() {
+        for (id, expected) in LINK_TARGETS {
+            assert_eq!(resolve_link_target(id).unwrap(), expected);
         }
-    }
-
-    #[test]
-    fn validate_external_url_accepts_https_and_rejects_other_schemes() {
-        assert_eq!(
-            validate_external_url("https://github.com/shine911/aoostar-rs").unwrap(),
-            "https://github.com/shine911/aoostar-rs"
-        );
-        assert_eq!(
-            validate_external_url(" https://github.com/zehnm?tab=repos#top ").unwrap(),
-            "https://github.com/zehnm?tab=repos#top"
-        );
-        assert_eq!(
-            validate_external_url("HTTPS://GitHub.com/shine911").unwrap(),
-            "HTTPS://GitHub.com/shine911"
-        );
         for bad in [
             "",
-            "   ",
-            "http://github.com/shine911/aoostar-rs",
+            " ",
+            "repo ",
+            " repo",
+            "REPO",
+            "Repo",
+            "profile",
+            "profile_other",
+            "license",
+            "https://github.com/shine911/aoostar-rs",
             "javascript:alert(1)",
-            "file:///etc/passwd",
-            "https://",
-            "https:///path",
-            "https://localhost:1420",
-            "https://github.com/with space",
-            "https://github.com/\nnewline",
-            "https://github..com/x",
-            "https://-",
-            "https://github.com:bad/port",
-            "mailto:someone@example.com",
+            "file:///C:/Windows/System32/cmd.exe",
+            "../repo",
+            "repo/../../etc",
+            "open_url",
         ] {
+            let err = resolve_link_target(bad).unwrap_err();
             assert!(
-                validate_external_url(bad).is_err(),
-                "expected {bad:?} to be rejected"
+                err.contains("only fixed About links can be opened"),
+                "unexpected error for {bad:?}: {err}"
             );
+        }
+    }
+
+    #[test]
+    fn open_approved_link_rejects_unknown_ids_before_launching() {
+        for bad in [
+            "",
+            "https://github.com/shine911/aoostar-rs",
+            "file:///C:/Windows/System32/cmd.exe",
+            "profile_other",
+        ] {
+            let err = open_approved_link(bad).unwrap_err();
+            assert!(
+                err.contains("only fixed About links can be opened"),
+                "unexpected error for {bad:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolver_prefers_existing_absolute_candidates() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("opener-one");
+        let second = dir.path().join("opener-two");
+        std::fs::write(&first, b"").unwrap();
+        std::fs::write(&second, b"").unwrap();
+        let first_s = first.to_str().unwrap();
+        let second_s = second.to_str().unwrap();
+        let resolved = resolve_program_from(
+            &["/definitely/missing/opener", first_s, second_s],
+            "fallback",
+            None,
+        );
+        assert_eq!(resolved, Some(first));
+    }
+
+    #[test]
+    fn resolver_falls_back_to_absolute_path_directories_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let fallback = dir.path().join("fallback-opener");
+        std::fs::write(&fallback, b"").unwrap();
+        let path_env = std::env::join_paths([Path::new("relative-dir"), dir.path()]).unwrap();
+        assert_eq!(
+            resolve_program_from(&[], "fallback-opener", Some(path_env.as_os_str())),
+            Some(fallback)
+        );
+
+        let relative_only = OsString::from("relative-dir");
+        assert_eq!(
+            resolve_program_from(&[], "fallback-opener", Some(relative_only.as_os_str())),
+            None
+        );
+        assert_eq!(resolve_program_from(&[], "missing-opener", None), None);
+    }
+
+    #[test]
+    fn directory_opener_program_is_absolute_and_never_a_bare_name() {
+        match directory_opener_program() {
+            Ok(program) => {
+                assert!(program.is_absolute(), "{program:?} must be absolute");
+                assert!(program.is_file(), "{program:?} must exist");
+                if cfg!(target_os = "linux") {
+                    assert_eq!(program.file_name().unwrap(), "xdg-open");
+                } else if cfg!(target_os = "macos") {
+                    assert_eq!(program.file_name().unwrap(), "open");
+                } else if cfg!(target_os = "windows") {
+                    assert_eq!(program.file_name().unwrap(), "explorer.exe");
+                    assert!(program.parent().unwrap().is_absolute());
+                }
+                assert_ne!(program, PathBuf::from("explorer"));
+                assert_ne!(program, PathBuf::from("xdg-open"));
+                assert_ne!(program, PathBuf::from("open"));
+            }
+            Err(err) => {
+                // Only acceptable on platforms without an installed opener;
+                // never silently fall back to a bare program name.
+                assert!(cfg!(not(target_os = "windows")), "unexpected error: {err}");
+                assert!(err.contains("could not find"), "unexpected error: {err}");
+            }
         }
     }
 }
