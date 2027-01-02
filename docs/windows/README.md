@@ -137,11 +137,13 @@ icon appears once running. **Left-click the tray icon** to open/focus the contro
 supervisor and children keep running. A second launch focuses the existing window via the Tauri
 single-instance plugin instead of starting another supervisor.
 
-The control window shows child status (aster-sysinfo / asterctl / hwbridge healthy or problem),
-the config path, theme cards with preview thumbnails (Default, Cyberpunk, Interstellar, Cartoon —
-selecting is preview only until **Save**), refresh interval (2/5/10/30 s), display mode, the last
-200 lines of `launcher.log` with an open-logs button, and a confirmed **Quit application**
-button. **Save** applies only changed settings: it writes them back to `dist\launcher.toml`
+The fixed 920×660 control window has three tabs ([screenshots](../../README.md#screenshots)):
+**Home** (theme cards with preview thumbnails — Default, Cyberpunk, Interstellar, Cartoon;
+selecting is preview only until **Save** — refresh interval 2/5/10/30 s, display mode, and
+Save/Discard), **Logs** (child status for aster-sysinfo / asterctl / hwbridge, **Open logs
+folder**, and the last 200 lines of `launcher.log` with auto-refresh while visible), and
+**About** (authors, license/source links, and a confirmed **Quit application** button).
+**Save** applies only changed settings: it writes them back to `dist\launcher.toml`
 (comment-preserving) and restarts only the affected child (`aster-sysinfo`/`hwbridge` for refresh
 time, `asterctl` for theme); errors are shown in the UI and state is refreshed from the backend.
 **Discard changes** resets the draft to the applied values.

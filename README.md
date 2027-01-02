@@ -5,10 +5,65 @@
 [![Version](https://img.shields.io/github/v/release/shine911/aoostar-rs?label=version)](https://github.com/shine911/aoostar-rs/releases)
 
 This project controls the secondary LCD in the AOOSTAR WTR MAX and GEM12+ PRO.
-It is a fork of the original [zehnm/aoostar-rs](https://github.com/zehnm/aoostar-rs).
+It is a fork of the original [zehnm/aoostar-rs](https://github.com/zehnm/aoostar-rs), with a
+Tauri v2 + Svelte 5 desktop launcher for Windows and Linux.
 
 > **Hardware warning:** this protocol is reverse engineered. Use it at your own
 > risk; a failed display update may require a power cycle.
+
+## Screenshots
+
+The launcher uses a fixed 920×660 control window with three tabs and follows
+the system dark/light theme.
+
+| Home (dark) | Logs |
+| :---: | :---: |
+| ![AOOSTAR LCD launcher Home tab in dark mode](docs/img/launcher-home-dark.png) | ![AOOSTAR LCD launcher Logs tab showing child status and the launcher log](docs/img/launcher-logs.png) |
+| **Home** — four theme previews, refresh interval, display mode, and staged **Save changes** / **Discard changes**. | **Logs** — child process health, **Open logs folder**, and an auto-refreshing launcher log tail. |
+| **About** | **Home (light)** |
+| ![AOOSTAR LCD launcher About tab with authors, license and source links](docs/img/launcher-about.png) | ![AOOSTAR LCD launcher Home tab in light mode](docs/img/launcher-home-light.png) |
+| **About** — authors and contributors, MIT OR Apache-2.0 license, source links, and confirmed **Quit application**. | The same **Home** tab in light mode; the palette follows the system preference. |
+
+## Features
+
+**Launcher and supervisor**
+
+- **Tray-resident single-instance launcher** — starts hidden in the system
+  tray; left-click shows/focuses the control window, the right-click tray menu
+  contains only **Quit**, and closing the window hides it to the tray. A second
+  launch focuses the running window instead of starting another supervisor.
+- **Background supervisor** — runs `asterctl`, `aster-sysinfo` and (on Windows)
+  `HwBridge.exe` (`hwbridge`), restarts failed children, and handles Windows
+  sleep/resume UART re-enumeration. Quit blanks the LCD before stopping the
+  child processes.
+
+**Control window (fixed 920×660, not resizable)**
+
+| Tab | What it does |
+| --- | --- |
+| **Home** | Four theme preview cards (Default, Cyberpunk, Interstellar, Cartoon; preview only until saved), refresh interval (2/5/10/30 s), and display mode (On / Off / Follow screen state; Linux applies Follow as On). Changes are staged and persisted to `launcher.toml` by **Save changes**; **Discard changes** reverts the draft. |
+| **Logs** | Tiles for each supervised child (`Running` / `Unhealthy`), **Open logs folder**, and the launcher log tail (last 200 lines) with manual **Refresh** plus auto-refresh every 4 s while the window is visible. The log viewer scrolls internally and follows the newest entries. |
+| **About** | Authors and contributors (zehnm, shine911, Modhack) with bundled GitHub avatars, dual license **MIT OR Apache-2.0**, links to the repository, issues, releases and license files (opened in the default browser), and **Quit application** with confirmation. |
+
+**Header, theme and language**
+
+- The header shows the child-status badge followed by the app version badge
+  (`v0.7.1`; `dev-channel` when no version is available).
+- The UI follows the system dark/light preference and is localized in English
+  and Vietnamese from the system locale.
+
+**Platforms and permissions**
+
+- **Windows 10/11 x64** — portable elevated distribution: `aster-launcher.exe`
+  and its helpers run elevated after one UAC prompt; `HwBridge.exe` adds
+  CPU/GPU/motherboard sensors via PawnIO, and the WebView2 Evergreen runtime is
+  required.
+- **Linux** — KDE Plasma 5/6 tray application for X11 and Wayland (requires
+  WebKitGTK 4.1 and GTK3) that runs as the desktop user, using a udev
+  `uaccess` rule for the LCD UART; no root daemon or autostart service is
+  installed.
+- **Hardware** — the LCD protocol is reverse engineered (see the warning
+  above); a failed display update may require a power cycle.
 
 ## Choose an installation method
 
@@ -25,43 +80,28 @@ service.
 
 ## Using the launcher
 
-`aster-launcher` keeps a tray icon and a control window:
-
-- **Left-click the tray icon** to show/focus the AOOSTAR LCD window (the window
-  is hidden at startup; launching the app a second time also focuses the
-  existing window instead of starting a second supervisor).
-- **Right-click the tray icon** opens a menu containing only **Quit**.
-- **Closing the window** hides it to the tray; the supervisor and child
-  processes keep running. On Windows the app stays elevated the whole time.
-- The control window is a fixed 920×660 non-resizable window with three tabs
-  (header and tab bar stay visible; only the Logs viewer scrolls internally):
-  - **Home** — **Themes** (four preview cards: Default, Cyberpunk, Interstellar,
-    Cartoon; selecting a card is a preview only until you click **Save**),
-    **Refresh interval** (2/5/10/30 seconds), **Display** (On / Off / Follow
-    screen state; Follow mirrors the main screen's power state on Windows; on
-    Linux it is accepted but treated as On), and the bottom **Discard changes**
-    / **Save changes** bar. Save applies only the changed settings (persisting
-    them to `launcher.toml` and restarting the affected child), with
-    success/error feedback; errors refresh the UI from real backend state.
-  - **Logs** — child process health tiles (name + Running/Unhealthy, whatever
-    children the backend reports) with **Open logs folder**, and the
-    **Launcher log** tail (last 200 lines, auto-refreshed while the window is
-    visible, scrolling internally and following the newest lines).
-  - **About** — authors and contributors (zehnm, shine911, Modhack) with
-    bundled GitHub avatars, dual license **MIT OR Apache-2.0**, source code
-    links that open in the default browser, and a confirmed **Quit
-    application** button.
-  - The header shows the child-status pill followed by the app version badge
-    (`v0.7.1`, or `dev-channel` when no version is reported).
-  - Dark/light theme following the system preference, localized in English
-    and Vietnamese (chosen from the system locale; see
-    [crates/aster-launcher/README.md](crates/aster-launcher/README.md)).
-
-Tray **Quit** and the About tab's **Quit application** button run the same
-shutdown: blank the LCD, wait briefly for `asterctl` to apply it, stop the
-child processes, join their watchers and exit. If the tray icon cannot be
-created, the window is shown as a fallback instead of leaving an invisible
-process.
+- **Show or hide the window** — the window starts hidden; left-click the tray
+  icon to show or focus it. Closing the window hides it to the tray while the
+  supervisor and child processes keep running (on Windows the app stays
+  elevated the whole time). Launching `aster-launcher` a second time also
+  focuses the existing window.
+- **Apply settings** — on **Home**, selections stay staged until **Save
+  changes** is clicked. Save writes only the changed values back to
+  `launcher.toml` (comment-preserving) and restarts the affected helper
+  (`asterctl` for theme, `aster-sysinfo`/`hwbridge` for refresh time); failures
+  show an error toast and resync the UI from backend state. **Discard changes**
+  resets the draft to the applied values. Hand edits to `launcher.toml` take
+  effect after restarting the launcher.
+- **Logs and troubleshooting** — open **Logs** for child health, the launcher
+  log tail, and **Open logs folder**. The viewer auto-refreshes every 4 s while
+  the window is visible; `launcher.log` and the per-child logs live in the logs
+  folder (`dist\logs\` on Windows, `$XDG_STATE_HOME/aoostar-rs/logs/` on
+  Linux).
+- **Quit** — tray **Quit** and the About tab's **Quit application** button
+  (with confirmation) run the same shared shutdown: blank the LCD, wait briefly
+  for `asterctl` to apply it, stop the child processes, join their watchers and
+  exit. If the tray icon cannot be created, the window is shown as a fallback
+  instead of leaving an invisible process.
 
 ## Windows
 
@@ -82,8 +122,8 @@ process.
    need CPU/GPU/motherboard temperatures and GPU load. Basic LCD control and
    system sensors work without it.
 5. Start `aster-launcher.exe` and approve the Administrator prompt. Left-click
-   the tray icon to open the control window; use the tray menu or window
-   button to quit.
+   the tray icon to open the control window; use the tray menu or the About
+   tab's **Quit application** button to quit.
 
 The portable `dist\` layout is unchanged: `aster-launcher.exe` at the root,
 `bin\aster-sysinfo.exe`, `bin\asterctl.exe`, `hwbridge\` (including

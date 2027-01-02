@@ -72,6 +72,7 @@ ui/
   preview.png / preview-dark.png     dark Home screenshot (920x660, captured on WSLg X11)
   preview-light.png                  light Home screenshot
   preview-logs.png / preview-about.png  dark Logs / About screenshots
+  (root README reuses copies as docs/img/launcher-{home-dark,home-light,logs,about}.png)
 ```
 
 - **Window / layout**: fixed 920x660, `resizable: false`, `maximizable: false`

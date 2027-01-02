@@ -56,14 +56,18 @@ permissions.
   and SIGINT/SIGTERM all use the same shutdown path (blank the LCD, grace
   period, kill children, join watchers, exit).
 
-The window provides theme cards with preview thumbnails (selection is preview
-only until **Save**), refresh interval (2/5/10/30 s), display mode, child
-status, config path, log tail (auto-refreshed while visible) with an open-logs
-button, and Quit. Changes are persisted to `launcher.toml` and applied by
-restarting the affected child as needed. “Follow screen state” is only
-meaningful on Windows; on Linux selecting it is logged and applied as **On**
-(the previous tray did not offer Follow). If Plasma hides the tray icon, open
-the system tray settings and move AOOSTAR LCD to the visible or expanded area.
+The fixed 920×660 control window has three tabs
+([screenshots](../../README.md#screenshots)): **Home** (four theme preview
+cards — selection is preview only until **Save** — refresh interval 2/5/10/30 s,
+display mode, and staged Save/Discard changes), **Logs** (child status tiles,
+**Open logs folder**, and an internally scrolling launcher log tail
+auto-refreshed while visible), and **About** (authors, license/source links,
+and a confirmed **Quit application** button). Changes are persisted to
+`launcher.toml` and applied by restarting the affected child as needed. “Follow
+screen state” is only meaningful on Windows; on Linux selecting it is logged
+and applied as **On** (the previous tray did not offer Follow). If Plasma hides
+the tray icon, open the system tray settings and move AOOSTAR LCD to the
+visible or expanded area.
 
 Monitor3's CPU, memory, and GPU temperatures plus network speed/address use
 stable Linux aliases selected from the active local interface. CPU and RAM
