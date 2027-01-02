@@ -66,6 +66,50 @@ pub fn assert_no_reparse_components(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Safely ensures `root/<entry>` exists as a directory chain, creating any
+/// missing components one at a time. Every existing component must be a real
+/// directory (never a symlink, junction or other reparse point); a file or
+/// reparse point at any component is rejected. `entry` must pass
+/// `validate_relative_entry` and resolves strictly below `root`.
+pub fn ensure_dir_below(root: &Path, entry: &str) -> Result<(), String> {
+    let canonical = validate_relative_entry(entry)?;
+    assert_no_reparse_components(root)?;
+    let root_meta = fs::symlink_metadata(root)
+        .map_err(|err| format!("{}: cannot inspect directory: {err}", root.display()))?;
+    if metadata_is_reparse(&root_meta) {
+        return Err(format!(
+            "{} is a symlink, junction or other reparse point",
+            root.display()
+        ));
+    }
+    if !root_meta.is_dir() {
+        return Err(format!("{} is not a directory", root.display()));
+    }
+    let mut current = root.to_path_buf();
+    for segment in canonical.split('/') {
+        current.push(segment);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) => {
+                if metadata_is_reparse(&meta) || !meta.is_dir() {
+                    return Err(format!(
+                        "{} conflicts with a directory path component",
+                        current.display()
+                    ));
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&current).map_err(|err| {
+                    format!("cannot create directory {}: {err}", current.display())
+                })?;
+            }
+            Err(err) => {
+                return Err(format!("{}: cannot inspect: {err}", current.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Returns the slash-separated path relative to `root`.
 pub fn relative_slash(root: &Path, path: &Path) -> Result<String, String> {
     let rel = path
@@ -460,21 +504,20 @@ pub fn copy_tree_entries(
             files.push(item);
         }
     }
+    assert_no_reparse_components(dest)?;
+    let dest_meta = fs::symlink_metadata(dest)
+        .map_err(|err| format!("{}: cannot inspect directory: {err}", dest.display()))?;
+    if metadata_is_reparse(&dest_meta) || !dest_meta.is_dir() {
+        return Err(format!("{} is not a real directory", dest.display()));
+    }
     dirs.sort_by_key(|item| item.path.components().count());
     for dir in dirs {
-        let target = resolve_relative(dest, &dir.rel)?;
-        if !target.is_dir() {
-            fs::create_dir_all(&target)
-                .map_err(|err| format!("cannot create directory {}: {err}", target.display()))?;
-        }
+        ensure_dir_below(dest, &dir.rel)?;
     }
     for file in files {
         let target = resolve_relative(dest, &file.rel)?;
-        if let Some(parent) = target.parent()
-            && !parent.is_dir()
-        {
-            fs::create_dir_all(parent)
-                .map_err(|err| format!("cannot create directory {}: {err}", parent.display()))?;
+        if let Some((parent_rel, _)) = file.rel.rsplit_once('/') {
+            ensure_dir_below(dest, parent_rel)?;
         }
         fs::copy(&file.path, &target).map_err(|err| {
             format!(
@@ -580,6 +623,38 @@ mod tests {
         assert!(root.join("dir/unknown.txt").exists());
         assert!(root.join("dir").exists());
         assert!(report.warnings.iter().any(|w| w.contains("unsafe")));
+    }
+
+    #[test]
+    fn ensure_dir_below_creates_chain_and_rejects_conflicts() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("root");
+        fs::create_dir(&root).unwrap();
+        ensure_dir_below(&root, "cfg/sensors/nested").unwrap();
+        assert!(root.join("cfg/sensors/nested").is_dir());
+        // Existing directory is accepted.
+        ensure_dir_below(&root, "cfg/sensors").unwrap();
+        // Traversal/rooted entries are rejected.
+        assert!(ensure_dir_below(&root, "../escape").is_err());
+        // A file in the middle of the chain is a conflict.
+        write(&root.join("blocker"), "file");
+        assert!(ensure_dir_below(&root, "blocker/child").is_err());
+        // A file where a directory already sits is a conflict too.
+        assert!(ensure_dir_below(&root, "cfg/sensors/nested").is_ok());
+        write(&root.join("other"), "file");
+        assert!(ensure_dir_below(&root, "other/deep/dir").is_err());
+        #[cfg(unix)]
+        {
+            let outside = temp.path().join("outside");
+            fs::create_dir(&outside).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+            let err = ensure_dir_below(&root, "link/child").unwrap_err();
+            assert!(
+                err.contains("reparse") || err.contains("conflicts"),
+                "{err}"
+            );
+            assert!(!outside.join("child").exists());
+        }
     }
 
     #[test]

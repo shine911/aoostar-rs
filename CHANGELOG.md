@@ -176,6 +176,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `open_existing_named`.
 
 ### Fixed
+- P14 setup hotfix: `aster-setup.exe` payload extraction no longer assumes zip
+  entries are ordered with explicit parent directories first. Explicit
+  directory entries (such as `cfg/sensors/` in the build payload) are created
+  through a safe component-by-component directory helper that rejects reparse
+  points/file conflicts, and nested files safely create any missing parent
+  chain, so zips without directory entries or with child-before-parent order
+  extract reliably; staging `cfg\sensors` creation and destination copying use
+  the same helper, with regression tests for both payload shapes, reparse
+  rejection and partial-staging cleanup.
+- P14 setup GUI hotfix: installer and uninstaller windows now paint static
+  labels, checkbox captions, buttons and edit controls on the same light
+  `COLOR_WINDOW` background (handling `WM_CTLCOLORSTATIC`, `WM_CTLCOLORBTN`
+  and `WM_CTLCOLOREDIT` with transparent text background and matching brush)
+  instead of the classic grey `COLOR_BTNFACE` boxes, consistently across all
+  wizard/uninstaller views while keeping visual styles and DPI support.
 - P12 helper ProgramData logs hotfix: `aster-helper --install-service`
   (elevated) and service startup now call `ensure_program_data_logs()` before
   any log write/HwBridge spawn, using Win32 Known Folder

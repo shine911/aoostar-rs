@@ -353,15 +353,8 @@ fn install_inner(
     payload.extract_into(staging.path())?;
     let mut staged_entries = crate::payload::list_staged_entries(staging.path())?;
     let sensors_rel = "cfg/sensors".to_string();
-    let staging_sensors = resolve_relative(staging.path(), &sensors_rel)?;
-    if !staging_sensors.is_dir() {
-        fs::create_dir(&staging_sensors).map_err(|err| {
-            format!(
-                "cannot create staging sensor folder {}: {err}",
-                staging_sensors.display()
-            )
-        })?;
-    }
+    fsutil::ensure_dir_below(staging.path(), &sensors_rel)
+        .map_err(|err| format!("cannot create staging sensor folder: {err}"))?;
     if !staged_entries.contains(&sensors_rel) {
         staged_entries.push(sensors_rel.clone());
         staged_entries.sort();
@@ -384,15 +377,8 @@ fn install_inner(
     }
     let mut copied_entries = fsutil::copy_tree_entries(staging.path(), &destination, &[])?;
     // Ensure cfg\sensors exists in the destination and is listed.
-    let dest_sensors = resolve_relative(&destination, &sensors_rel)?;
-    if !dest_sensors.is_dir() {
-        fs::create_dir(&dest_sensors).map_err(|err| {
-            format!(
-                "cannot create sensor folder {}: {err}",
-                dest_sensors.display()
-            )
-        })?;
-    }
+    fsutil::ensure_dir_below(&destination, &sensors_rel)
+        .map_err(|err| format!("cannot create sensor folder: {err}"))?;
     if !copied_entries.contains(&sensors_rel) {
         copied_entries.push(sensors_rel.clone());
     }

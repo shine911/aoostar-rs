@@ -17,8 +17,9 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CLEARTYPE_QUALITY, COLOR_WINDOW, DEFAULT_CHARSET, DeleteObject, FW_NORMAL, FW_SEMIBOLD,
-    GetSysColorBrush, HFONT, UpdateWindow,
+    CLEARTYPE_QUALITY, COLOR_GRAYTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, DEFAULT_CHARSET,
+    DeleteObject, FW_NORMAL, FW_SEMIBOLD, GetSysColor, GetSysColorBrush, HDC, HFONT, OPAQUE,
+    SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, UpdateWindow,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
@@ -26,7 +27,9 @@ use windows_sys::Win32::UI::Controls::{
     InitCommonControlsEx,
 };
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, IsWindowEnabled, SetFocus, VK_ESCAPE,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
@@ -35,9 +38,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowTextW, HMENU, IDC_ARROW, IDI_APPLICATION, IsDialogMessageW, KillTimer, LoadCursorW,
     LoadIconW, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SW_HIDE, SW_SHOW,
     SW_SHOWNORMAL, SendMessageW, SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow,
-    TranslateMessage, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_DESTROY, WM_KEYDOWN, WM_NCCREATE,
-    WM_TIMER, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW,
-    WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    TranslateMessage, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORBTN, WM_CTLCOLOREDIT,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_KEYDOWN, WM_NCCREATE, WM_TIMER, WNDCLASSEXW, WS_CAPTION,
+    WS_CHILD, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE,
 };
 
 const PBM_SETPOS: u32 = 1026;
@@ -524,6 +528,57 @@ unsafe fn create_main_window(
         UpdateWindow(hwnd);
     }
     Ok(hwnd)
+}
+
+/// Answers the control color messages so static labels, checkbox captions and
+/// buttons paint on the same light `COLOR_WINDOW` background as the parent
+/// window instead of the classic grey `COLOR_BTNFACE` boxes. Edit controls keep
+/// the standard white editing surface.
+unsafe fn handle_ctlcolor(msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let hdc = wparam as HDC;
+    let control = lparam as HWND;
+    let enabled = control.is_null() || unsafe { IsWindowEnabled(control) } != 0;
+    match msg {
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
+            if !hdc.is_null() {
+                let text_color = unsafe {
+                    GetSysColor(if enabled {
+                        COLOR_WINDOWTEXT
+                    } else {
+                        COLOR_GRAYTEXT
+                    })
+                };
+                // SAFETY: hdc is the valid device context passed by the control.
+                unsafe {
+                    SetBkMode(hdc, TRANSPARENT as i32);
+                    SetBkColor(hdc, GetSysColor(COLOR_WINDOW));
+                    SetTextColor(hdc, text_color);
+                }
+            }
+            // SAFETY: system brush for COLOR_WINDOW is a shared GDI object.
+            unsafe { GetSysColorBrush(COLOR_WINDOW) as isize as LRESULT }
+        }
+        WM_CTLCOLOREDIT => {
+            if !hdc.is_null() {
+                let text_color = unsafe {
+                    GetSysColor(if enabled {
+                        COLOR_WINDOWTEXT
+                    } else {
+                        COLOR_GRAYTEXT
+                    })
+                };
+                // SAFETY: hdc is the valid device context passed by the edit control.
+                unsafe {
+                    SetBkMode(hdc, OPAQUE as i32);
+                    SetBkColor(hdc, GetSysColor(COLOR_WINDOW));
+                    SetTextColor(hdc, text_color);
+                }
+            }
+            // SAFETY: system brush for COLOR_WINDOW is a shared GDI object.
+            unsafe { GetSysColorBrush(COLOR_WINDOW) as isize as LRESULT }
+        }
+        _ => 0,
+    }
 }
 
 fn show_message_error(owner: HWND, text: &str, title: &str) {
@@ -1205,6 +1260,9 @@ unsafe extern "system" fn setup_wnd_proc(
             // SAFETY: default handling for unknown timers.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT => unsafe {
+            handle_ctlcolor(msg, wparam, lparam)
+        },
         WM_COMMAND => {
             let id = (wparam & 0xFFFF) as i32;
             let code = ((wparam >> 16) & 0xFFFF) as u32;
@@ -1886,6 +1944,9 @@ unsafe extern "system" fn uninstall_wnd_proc(
             }
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        WM_CTLCOLORSTATIC | WM_CTLCOLORBTN | WM_CTLCOLOREDIT => unsafe {
+            handle_ctlcolor(msg, wparam, lparam)
+        },
         WM_COMMAND => {
             let id = (wparam & 0xFFFF) as i32;
             let code = ((wparam >> 16) & 0xFFFF) as u32;

@@ -320,31 +320,50 @@ pub fn validate_directory(dir: &Path) -> Result<PayloadInfo, String> {
     })
 }
 
+fn verify_staging_root(staging: &Path) -> Result<(), String> {
+    fsutil::assert_no_reparse_components(staging)?;
+    let meta = fs::symlink_metadata(staging).map_err(|err| {
+        format!(
+            "{}: cannot inspect staging directory: {err}",
+            staging.display()
+        )
+    })?;
+    if fsutil::metadata_is_reparse(&meta) {
+        return Err(format!(
+            "{} is a symlink, junction or other reparse point",
+            staging.display()
+        ));
+    }
+    if !meta.is_dir() {
+        return Err(format!(
+            "staging path is not a directory: {}",
+            staging.display()
+        ));
+    }
+    Ok(())
+}
+
 fn extract_zip(bytes: &[u8], staging: &Path) -> Result<(), String> {
     let info = validate_zip(bytes)?;
-    // Create directories first (shallow to deep), then files.
+    verify_staging_root(staging)?;
+    // Create explicit directory entries (shallow to deep; missing ancestors
+    // are created safely by create_staging_dir). Files then create any
+    // still-missing parent chain component by component, so extraction does
+    // not depend on zip entry order or on explicit directory entries at all.
     let mut dirs: Vec<&String> = info
         .entries
         .iter()
         .filter(|(_, entry)| entry.is_dir)
         .map(|(path, _)| path)
         .collect();
-    dirs.sort_by_key(|path| path.matches('/').count());
-    // Include implicit parent directories of files.
-    let mut implicit: Vec<String> = Vec::new();
-    for path in info.entries.keys() {
-        let segments: Vec<&str> = path.split('/').collect();
-        for depth in 1..segments.len() {
-            implicit.push(segments[..depth].join("/"));
-        }
-    }
-    implicit.sort_by_key(|path| path.matches('/').count());
-    implicit.dedup();
+    dirs.sort_by(|a, b| {
+        a.matches('/')
+            .count()
+            .cmp(&b.matches('/').count())
+            .then_with(|| a.cmp(b))
+    });
     for dir in dirs {
         create_staging_dir(staging, dir)?;
-    }
-    for dir in implicit {
-        create_staging_dir(staging, &dir)?;
     }
     let mut archive = ZipArchive::new(Cursor::new(bytes))
         .map_err(|err| format!("installer payload is not a valid zip archive: {err}"))?;
@@ -364,14 +383,8 @@ fn extract_zip(bytes: &[u8], staging: &Path) -> Result<(), String> {
     files.sort_by(|a, b| a.0.cmp(&b.0));
     for (canonical, index) in files {
         let target = resolve_relative(staging, &canonical)?;
-        if let Some(parent) = target.parent() {
-            fsutil::assert_no_reparse_components(parent)?;
-            if !parent.is_dir() {
-                return Err(format!(
-                    "staging parent directory is missing: {}",
-                    parent.display()
-                ));
-            }
+        if let Some((parent_rel, _)) = canonical.rsplit_once('/') {
+            fsutil::ensure_dir_below(staging, parent_rel)?;
         }
         if fs::symlink_metadata(&target).is_ok() {
             return Err(format!(
@@ -405,63 +418,44 @@ fn extract_zip(bytes: &[u8], staging: &Path) -> Result<(), String> {
 }
 
 fn create_staging_dir(staging: &Path, canonical: &str) -> Result<(), String> {
-    let target = resolve_relative(staging, canonical)?;
-    if let Some(parent) = target.parent() {
-        fsutil::assert_no_reparse_components(parent)?;
-        if !parent.is_dir() {
-            return Err(format!(
-                "staging parent directory is missing: {}",
-                parent.display()
-            ));
-        }
-    }
-    match fs::symlink_metadata(&target) {
-        Ok(meta) => {
-            if fsutil::metadata_is_reparse(&meta) || !meta.is_dir() {
-                return Err(format!(
-                    "staging path {} conflicts with a payload directory entry",
-                    target.display()
-                ));
-            }
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir(&target)
-                .map_err(|err| format!("cannot create {}: {err}", target.display()))?;
-        }
-        Err(err) => return Err(format!("{}: cannot inspect: {err}", target.display())),
-    }
-    Ok(())
+    fsutil::ensure_dir_below(staging, canonical)
 }
 
 fn extract_directory(info: &PayloadInfo, source: &Path, staging: &Path) -> Result<(), String> {
+    verify_staging_root(staging)?;
     let mut dirs: Vec<&String> = info
         .entries
         .iter()
         .filter(|(_, entry)| entry.is_dir)
         .map(|(path, _)| path)
         .collect();
-    dirs.sort_by_key(|path| path.matches('/').count());
-    let mut implicit: Vec<String> = Vec::new();
-    for path in info.entries.keys() {
-        let segments: Vec<&str> = path.split('/').collect();
-        for depth in 1..segments.len() {
-            implicit.push(segments[..depth].join("/"));
-        }
-    }
-    implicit.sort_by_key(|path| path.matches('/').count());
-    implicit.dedup();
+    dirs.sort_by(|a, b| {
+        a.matches('/')
+            .count()
+            .cmp(&b.matches('/').count())
+            .then_with(|| a.cmp(b))
+    });
     for dir in dirs {
         create_staging_dir(staging, dir)?;
     }
-    for dir in implicit {
-        create_staging_dir(staging, &dir)?;
-    }
-    for (canonical, entry) in &info.entries {
-        if entry.is_dir {
-            continue;
+    let mut files: Vec<&String> = info
+        .entries
+        .iter()
+        .filter(|(_, entry)| !entry.is_dir)
+        .map(|(path, _)| path)
+        .collect();
+    files.sort();
+    for canonical in files {
+        if let Some((parent_rel, _)) = canonical.rsplit_once('/') {
+            fsutil::ensure_dir_below(staging, parent_rel)?;
         }
         let src = resolve_relative(source, canonical)?;
         let dst = resolve_relative(staging, canonical)?;
+        if fs::symlink_metadata(&dst).is_ok() {
+            return Err(format!(
+                "payload entry {canonical:?} already exists in staging"
+            ));
+        }
         let mut input =
             fs::File::open(&src).map_err(|err| format!("cannot open {}: {err}", src.display()))?;
         let mut output = fs::OpenOptions::new()
@@ -525,6 +519,33 @@ mod tests {
         files
     }
 
+    enum TestEntry<'a> {
+        File(&'a str, &'a [u8]),
+        Dir(&'a str),
+    }
+
+    fn build_test_zip_mixed(entries: &[TestEntry<'_>]) -> Vec<u8> {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut cursor);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            for entry in entries {
+                match entry {
+                    TestEntry::File(name, data) => {
+                        writer.start_file(*name, options).unwrap();
+                        writer.write_all(data).unwrap();
+                    }
+                    TestEntry::Dir(name) => {
+                        writer.add_directory(*name, options).unwrap();
+                    }
+                }
+            }
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
     #[test]
     fn valid_payload_zip_is_validated_and_extracted() {
         let files = required_payload_files();
@@ -545,6 +566,131 @@ mod tests {
         assert!(entries.contains(&"bin".to_string()));
         assert!(entries.contains(&"bin/aster-helper.exe".to_string()));
         assert!(entries.contains(&"cfg/sensors".to_string()));
+    }
+
+    #[test]
+    fn extracts_payload_without_any_directory_entries() {
+        // Compress-Archive-style zip: only file entries, nested paths with no
+        // explicit directory entries at all.
+        let files: Vec<(&'static str, &'static [u8])> = REQUIRED_PAYLOAD_FILES
+            .iter()
+            .map(|name| (*name, b"data".as_slice()))
+            .chain([
+                ("install.ps1", b"# script".as_slice()),
+                ("hwbridge/NOTICE.md", b"notice".as_slice()),
+            ])
+            .collect();
+        let zip = build_test_zip(&files);
+        let info = validate_zip(&zip).unwrap();
+        assert!(
+            !info.entries.values().any(|entry| entry.is_dir),
+            "fixture must not contain directory entries"
+        );
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("staging");
+        fs::create_dir(&staging).unwrap();
+        extract_zip(&zip, &staging).unwrap();
+        for (name, expected) in &files {
+            assert_eq!(
+                fs::read(staging.join(name)).unwrap(),
+                *expected,
+                "missing or wrong content for {name}"
+            );
+        }
+        assert!(staging.join("cfg").is_dir());
+        assert!(staging.join("bin").is_dir());
+        assert!(staging.join("hwbridge/lib").is_dir());
+        assert!(staging.join("fonts").is_dir());
+        assert!(!staging.join("cfg/sensors").exists());
+    }
+
+    #[test]
+    fn extracts_payload_with_nested_explicit_dir_before_parent_and_after_files() {
+        // Reproduces the real build-setup.ps1 payload shape: file entries
+        // (including nested paths) come first and the only explicit directory
+        // entry is `cfg/sensors/` at the very end, with no explicit `cfg/`.
+        let files: Vec<(&'static str, &'static [u8])> = REQUIRED_PAYLOAD_FILES
+            .iter()
+            .map(|name| (*name, b"data".as_slice()))
+            .chain([
+                ("install.ps1", b"# script".as_slice()),
+                ("hwbridge/NOTICE.md", b"notice".as_slice()),
+            ])
+            .collect();
+        let mut entries: Vec<TestEntry<'_>> = files
+            .iter()
+            .map(|(name, data)| TestEntry::File(name, data))
+            .collect();
+        // Child directory entry before its parent, and parent entries after
+        // the nested files that use them.
+        entries.push(TestEntry::Dir("cfg/sensors/"));
+        entries.push(TestEntry::Dir("cfg/"));
+        entries.push(TestEntry::Dir("bin/"));
+        entries.push(TestEntry::Dir("fonts/"));
+        entries.push(TestEntry::Dir("hwbridge/"));
+        let zip = build_test_zip_mixed(&entries);
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("staging");
+        fs::create_dir(&staging).unwrap();
+        extract_zip(&zip, &staging).unwrap();
+        for (name, expected) in &files {
+            assert_eq!(
+                fs::read(staging.join(name)).unwrap(),
+                *expected,
+                "missing or wrong content for {name}"
+            );
+        }
+        assert!(staging.join("cfg/sensors").is_dir());
+        assert!(staging.join("cfg/Monitor3.json").is_file());
+        let listed = list_staged_entries(&staging).unwrap();
+        assert!(listed.contains(&"cfg/sensors".to_string()));
+        assert!(listed.contains(&"cfg".to_string()));
+        assert!(listed.contains(&"hwbridge/lib".to_string()));
+        assert!(listed.contains(&"hwbridge/lib/LibreHardwareMonitorLib.dll".to_string()));
+    }
+
+    #[test]
+    fn extraction_rejects_conflicts_and_cleans_up_partial_staging() {
+        let files = required_payload_files();
+        let zip = build_test_zip(&files);
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("staging");
+        fs::create_dir(&staging).unwrap();
+        // A file where the payload needs the `cfg` directory must fail after
+        // some earlier files were already extracted.
+        fs::write(staging.join("cfg"), b"blocker").unwrap();
+        let err = extract_zip(&zip, &staging).unwrap_err();
+        assert!(
+            err.contains("conflict") || err.contains("not a directory"),
+            "unexpected error: {err}"
+        );
+        assert!(!staging.join("cfg/Monitor3.json").exists());
+        assert_eq!(fs::read(staging.join("cfg")).unwrap(), b"blocker");
+        // The install engine drops its staging guard on error, which cleans
+        // partial extraction trees.
+        fsutil::cleanup_owned_tree(&staging);
+        assert!(!staging.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn extraction_rejects_reparse_parent_in_staging() {
+        let files = required_payload_files();
+        let zip = build_test_zip(&files);
+        let temp = tempfile::tempdir().unwrap();
+        let staging = temp.path().join("staging");
+        let outside = temp.path().join("outside");
+        fs::create_dir(&staging).unwrap();
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, staging.join("cfg")).unwrap();
+        let err = extract_zip(&zip, &staging).unwrap_err();
+        assert!(
+            err.contains("reparse") || err.contains("symlink") || err.contains("conflict"),
+            "unexpected error: {err}"
+        );
+        // Nothing may be written through the symlink outside staging.
+        assert!(!outside.join("Monitor3.json").exists());
+        assert!(fs::read_dir(&outside).unwrap().next().is_none());
     }
 
     #[test]
