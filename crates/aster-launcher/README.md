@@ -91,6 +91,17 @@ replaced).
   `StopSensors`, and the power/stuck-watcher `RestartUart` callback. Missing/
   stopped/outdated helper logs a clear diagnostic and the app keeps running in
   basic mode (no auto-install, no admin prompt).
+- Windows primary installer/uninstaller (`crates/aster-setup`): the
+  single-file `aster-setup.exe` (native Win32 GUI, embedded payload zip,
+  `requireAdministrator`) and installed `<dest>\uninstall.exe` reuse the same
+  `aster-helper::guard` destination/ACL/ProgramData helpers and the same
+  `.aoastar-lcd-manifest.json` schema as the fallback `windows/install.ps1`;
+  installs default `C:\Program Files\AOOSTAR LCD`, optional helper service
+  (default on), optional public desktop shortcut (default off), Start Menu
+  shortcut + Apps & Features entry, and launches via `explorer.exe` handoff.
+  The launcher's in-app unresolved/error guidance still mentions the fallback
+  `install.ps1`; both flows are interchangeable for upgrades/uninstall. The
+  setup exe/uninstaller are unsigned for now (SmartScreen caveat).
 - `src/install_guard.rs` moved to **`crates/aster-helper/src/guard.rs`** —
   the elevated helper (`--install-service` and service startup) verifies its
   own admin-only install directory (reparse points/ancestors, trusted owner

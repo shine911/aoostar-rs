@@ -1006,6 +1006,10 @@ mod win {
         Ok(path)
     }
 
+    pub fn create_protected_directory(path: &Path) -> Result<(), String> {
+        create_restricted_directory(path)
+    }
+
     fn create_restricted_directory(path: &Path) -> Result<(), String> {
         if std::fs::symlink_metadata(path).is_ok() {
             return Err(format!(
@@ -1375,9 +1379,9 @@ mod win {
 
 #[cfg(windows)]
 pub use win::{
-    append_verified_log_line, append_verified_log_line_best_effort, debug_output_line,
-    ensure_program_data_logs, open_verified_hwbridge_log, resolve_program_data_base,
-    verify_install_dir, verify_install_dir_at,
+    append_verified_log_line, append_verified_log_line_best_effort, create_protected_directory,
+    debug_output_line, ensure_program_data_logs, open_verified_hwbridge_log,
+    resolve_program_data_base, verify_install_dir, verify_install_dir_at,
 };
 
 /// Resolves the Win32 ProgramData Known Folder on Windows; on non-Windows
@@ -1394,6 +1398,29 @@ pub fn resolve_program_data_base() -> Result<PathBuf, String> {
 #[cfg(not(windows))]
 pub fn ensure_program_data_logs() -> Result<(), String> {
     Err("ProgramData log preparation is only available on Windows".to_string())
+}
+
+/// Creates a new directory with the restrictive owner/DACL applied atomically
+/// at creation on Windows (same `PROGRAM_DATA_LOGS_SDDL` policy); on
+/// non-Windows creates a plain directory for cross-platform tests.
+#[cfg(not(windows))]
+pub fn create_protected_directory(path: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(path).is_ok() {
+        return Err(format!(
+            "{} already exists; refusing to create it again",
+            path.display()
+        ));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent", path.display()))?;
+    if !parent.is_dir() {
+        return Err(format!(
+            "parent folder does not exist: {}",
+            parent.display()
+        ));
+    }
+    std::fs::create_dir(path).map_err(|err| format!("cannot create {}: {err}", path.display()))
 }
 
 /// Read-only preflight used by `aster-helper --check-destination <path>` and

@@ -38,6 +38,7 @@ $RequiredFiles = @(
     (Join-Path $ReleaseDir "aster-sysinfo.exe"),
     (Join-Path $ReleaseDir "asterctl.exe"),
     (Join-Path $ReleaseDir "aster-helper.exe"),
+    (Join-Path $ReleaseDir "aster-uninstall.exe"),
     (Join-Path $RepoRoot "hwbridge\HwBridge.exe"),
     (Join-Path $RepoRoot "hwbridge\lib\LibreHardwareMonitorLib.dll"),
     (Join-Path $RepoRoot "windows\launcher.default.toml"),
@@ -78,6 +79,7 @@ Copy-Item (Join-Path $ReleaseDir "aster-launcher.exe") $Dist
 Copy-Item (Join-Path $ReleaseDir "aster-sysinfo.exe") (Join-Path $Dist "bin")
 Copy-Item (Join-Path $ReleaseDir "asterctl.exe") (Join-Path $Dist "bin")
 Copy-Item (Join-Path $ReleaseDir "aster-helper.exe") (Join-Path $Dist "bin")
+Copy-Item (Join-Path $ReleaseDir "aster-uninstall.exe") (Join-Path $Dist "uninstall.exe")
 Copy-Item (Join-Path $RepoRoot "windows\install.ps1") $Dist
 
 Write-Host "Copying hwbridge..."
@@ -106,5 +108,6 @@ Copy-Item (Join-Path $RepoRoot "fonts") (Join-Path $Dist "fonts") -Recurse
 Write-Host "Copying packaged default config..."
 Copy-Item (Join-Path $RepoRoot "windows\launcher.default.toml") (Join-Path $Dist "launcher.default.toml")
 
-Write-Host "dist\ ready (includes install.ps1 and bin\aster-helper.exe; no mutable launcher.toml/logs)."
-Write-Host "From an elevated PowerShell: .\dist\install.ps1"
+Write-Host "dist\ ready (includes install.ps1, uninstall.exe and bin\aster-helper.exe; no mutable launcher.toml/logs)."
+Write-Host "Primary UX: build and run windows\build-setup.ps1 -> aoostar-rs-<ref>-windows-x64-setup.exe"
+Write-Host "Fallback from an elevated PowerShell: .\dist\install.ps1"

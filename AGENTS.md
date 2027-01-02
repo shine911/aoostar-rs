@@ -31,8 +31,10 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
   `aster-launcher.exe` not running. For direct cargo use: `export PATH="$HOME/.cargo/bin:$PATH"`.
 - Formatting: `cargo fmt --all -- --check` (repo is currently fmt-clean).
 - Windows (deployables): build the frontend (`crates/aster-launcher/ui`: `npm ci && npm run build`), then
-  `cargo build --release`, `hwbridge\build.ps1`, and `windows/package-dist.ps1` (needs Node.js 20+ and the
-  WebView2 Runtime at runtime).
+  `cargo build --release --bins` (builds aster-launcher, aster-sysinfo, asterctl, aster-helper, aster-setup with
+  empty payload, aster-uninstall), `hwbridge\build.ps1`, `windows/package-dist.ps1` (adds `dist\uninstall.exe`),
+  and `windows\build-setup.ps1` (creates the payload zip from `dist\`, sets `ASTER_SETUP_PAYLOAD`, rebuilds
+  `aster-setup`, emits `aoostar-rs-<ref>-windows-x64-setup.exe` + `.sha256`; needs Node.js 20+ and WebView2 at runtime).
   `cargo test -p aster-launcher-core`/`-p aster-launcher` run unprivileged (the launcher manifest is now `asInvoker`;
   `aster-helper` service/ACL APIs need Windows target checks + real Windows manual QA).
 - hwbridge (C#, Windows `powershell.exe`, also works from WSL): `.\hwbridge\build.ps1` — downloads the pinned
@@ -66,6 +68,18 @@ on Windows a small C# bridge (`hwbridge`) fills in sensors `aster-sysinfo` canno
   Delegates supervision to
   `aster-launcher-core`; Linux needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `librsvg2-dev`, plus Node >=20/npm
   to build `ui/dist` before plain cargo builds.
+- `crates/aster-setup` — Windows native Win32 GUI installer `aster-setup.exe` (single-file, embedded payload zip
+  read at build time from `ASTER_SETUP_PAYLOAD`; dev fallback adjacent `payload.zip`/`dist\`) and
+  `aster-uninstall.exe` (installed as `<dest>\uninstall.exe`; `requireAdministrator` + Common-Controls v6 +
+  PerMonitorV2 manifest, icon/version resources via `winresource`). Pure cross-platform modules (`manifest`,
+  `payload`, `preflight`, `fsutil`, `paths`, `logging`) with unit tests; Windows engine/GUI (`win`, `shortcuts`,
+  `install`, `uninstall`, `gui`) reuses `aster-helper::guard` (destination/ACL/ProgramData helpers) and the same
+  `.aoastar-lcd-manifest.json` schema as `install.ps1` so setup/uninstaller/install.ps1 interoperate. Default
+  install `C:\Program Files\AOOSTAR LCD`, helper service optional/default on, desktop shortcut default off,
+  Start Menu shortcut + Apps & Features uninstall entry, `explorer.exe` launch handoff, uninstall preserves
+  `%LOCALAPPDATA%\aoostar-rs` + `%ProgramData%\aoostar-rs\logs` and schedules its running self for deletion on
+  restart. No console; setup/uninstall logs in `%LOCALAPPDATA%\aoostar-rs\logs\setup.log`/`uninstall.log`
+  (fallback `%TEMP%`). Unsigned for now (SmartScreen "Unknown publisher" documented; signed installer = future C).
 - `crates/aster-helper` — Windows LocalSystem service `aoostar-helper` (Linux stub for workspace build/tests):
   install/uninstall via SCM, install-directory guard (`guard.rs`), HwBridge `--shm-global` supervision on
   `Global\AOOSTAR_HW_STATS_SC` (explicit DACL), fixed UART PnP recovery, named-pipe protocol/client/probe

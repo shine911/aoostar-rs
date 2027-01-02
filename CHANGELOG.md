@@ -8,6 +8,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- Windows single-file installer/uninstaller (`crates/aster-setup`, P13):
+  `aster-setup.exe` is a native Win32 GUI (`windows_subsystem = "windows"`,
+  `requireAdministrator` + Common-Controls v6 + PerMonitorV2 manifest, app
+  icon/version resources) with a payload zip embedded at build time from
+  `ASTER_SETUP_PAYLOAD` (empty-payload dev builds fall back to an adjacent
+  `payload.zip` or `dist\` with a clear error). `windows\build-setup.ps1`
+  creates the payload from `dist\` (excluding `aster-setup.exe`, mutable
+  `launcher.toml`/logs and any manifest marker) and emits
+  `aoostar-rs-<ref>-windows-x64-setup.exe` + `.sha256`; the Windows release
+  workflow now uploads the setup exe as primary plus the portable zip
+  (which now also contains `uninstall.exe`, copied from
+  `aster-uninstall.exe` by `windows\package-dist.ps1`). The wizard defaults to
+  `C:\Program Files\AOOSTAR LCD` (Browse picker), optional helper service
+  (default on), optional public desktop shortcut (default off), Start Menu
+  shortcut always, launch-via-`explorer.exe` handoff (never elevated), Apps &
+  Features entry `HKLM\...\Uninstall\AOOSTAR LCD`, and `uninstall.exe` in the
+  destination. Both binaries share the `aster-helper` guard/ACL/ProgramData
+  helpers and the `.aoastar-lcd-manifest.json` schema with `install.ps1`
+  (cross-tool upgrade/uninstall compatible), validate embedded payload entries
+  (path traversal/absolute/drive/symlinks/prohibited mutable files/required
+  files) before extraction into an admin-only ProgramData staging folder,
+  preflight elevation/destination/manifest-or-legacy recognition/running
+  launcher before stopping the service or deleting anything, delete only
+  manifest/legacy files (unknown files preserved/reported), lock + verify
+  owner Administrators/DACL, call `ensure_program_data_logs()`, and clean up
+  staging. Uninstaller confirms, removes service/shortcuts/registry and
+  manifest files, preserves `%LOCALAPPDATA%\aoostar-rs` and ProgramData logs,
+  and schedules its running self for deletion on restart. Setup/uninstall logs
+  go to `%LOCALAPPDATA%\aoostar-rs\logs\setup.log` /
+  `uninstall.log` (fallback `%TEMP%\aoostar-setup.log` /
+  `aoostar-uninstall.log`). The binaries are unsigned for now (SmartScreen
+  "Unknown publisher" caveat documented; code signing remains deferred C).
 - `aster-launcher` is now a Tauri v2 application (`tauri 2.13`, `linux-ksni`
   tray backend) with a Svelte 5 + TypeScript + Vite control window (English
   and Vietnamese, dark/light system theme). The fixed 920x660 window has
@@ -92,6 +124,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   control window instead of leaving an invisible process.
 
 ### Changed
+- Windows install UX: `aster-setup.exe` is now the primary install flow
+  (one UAC prompt, native wizard, Apps & Features uninstall via
+  `uninstall.exe`); the portable zip plus elevated `install.ps1` remain as the
+  advanced/fallback flow with the same manifest format. README,
+  `docs/windows/README.md`, `docs/windows/privilege-split.md`,
+  `crates/aster-launcher/README.md` and `AGENTS.md` were updated accordingly;
+  the signed-installer boundary (C) remains future work.
 - Brand icon: the header and onboarding Welcome splash now use the bundled
   red/white AOOSTAR LCD logo (`ui/src/assets/aoostar-logo.png`, copied from
   `crates/aster-launcher/icons/icon.png`; header 40px, Welcome 86px) via a

@@ -1,7 +1,8 @@
 # Windows privilege split (A2 design memo)
 
 Status: **implemented (A2 backend P8 + A2-2 onboarding P9 + P11 security
-hotfix)** — this memo remains the design baseline. Implemented pieces:
+hotfix + P13 single-file installer/uninstaller)** — this memo remains the
+design baseline. Implemented pieces:
 `aster-launcher.exe` is `asInvoker`; writable state moved to
 `%LOCALAPPDATA%\aoostar-rs`; `crates/aster-helper` (Rust `windows-sys`
 LocalSystem service `aoostar-helper`) owns HwBridge lifecycle and fixed UART
@@ -36,10 +37,32 @@ the helper IPC/client live in `aster-helper`; onboarding state is a small
 `ui-state.json`; code signing/workflow hardening (C) is deferred — the
 extracted installer/zip is user-writable before elevation and the real
 distribution boundary is a signed installer, not `--check-destination`/guard.
+P13 adds `crates/aster-setup`: native Win32 GUI binaries `aster-setup.exe`
+(single-file installer with an embedded payload zip built by
+`windows/build-setup.ps1`) and `aster-uninstall.exe` (installed as
+`<dest>\uninstall.exe`), both with a `requireAdministrator` +
+Common-Controls v6 + PerMonitorV2 manifest and the app icon/version resources.
+They do not weaken the A2/P11/P12 guards: the setup/uninstall engine reuses
+`aster-helper::guard` (`check_destination_path`, `verify_install_dir_at`,
+`ensure_program_data_logs`, `create_protected_directory`, strict restrictive
+ACL verification, quarantine-by-rename), preflights elevation/destination/
+manifest-or-legacy recognition/payload zip entries/running launcher before any
+service stop or file mutation, stages extraction in an admin-only ProgramData
+directory with cleanup, stops `aoostar-helper` before replacing binaries,
+writes the identical `.aoastar-lcd-manifest.json` schema for cross-tool
+upgrade/uninstall with `install.ps1`, deletes only manifest/legacy files,
+installs/removes the LocalSystem helper service via the installed helper's
+`--install-service`/`--uninstall-service`, and creates Start Menu/optional
+public desktop shortcuts plus the Apps & Features registry entry. Uninstall
+preserves `%LOCALAPPDATA%\aoostar-rs` and `%ProgramData%\aoostar-rs\logs` and
+schedules its running self for deletion on next restart. The setup exe and
+uninstaller are unsigned for now (SmartScreen "Unknown publisher" caveat);
+code signing remains deferred C and is still the real distribution boundary.
 Real Windows manual QA is still required for PawnIO/session 0,
 shared-memory visibility, service install/update, UAC flows, ProgramData
-quarantine/creation ACL, manifest upgrade/uninstall, helper safe logs and
-drive-root/ancestor checks (see `docs/windows/README.md`).
+quarantine/creation ACL, manifest upgrade/uninstall, helper safe logs,
+single-file setup/uninstall GUI/shortcut/registry flows and drive-root/ancestor
+checks (see `docs/windows/README.md`).
 
 ## Problem statement (pre-A2 / A1 baseline)
 

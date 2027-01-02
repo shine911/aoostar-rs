@@ -115,14 +115,41 @@ assemble the portable folder:
 ```
 
 This creates `dist\` containing `aster-launcher.exe`, `install.ps1`,
-`bin\aster-helper.exe`, `bin\aster-sysinfo.exe`, `bin\asterctl.exe`,
-`hwbridge\`, `cfg\`, `fonts\`, and `launcher.default.toml`. The Tauri
-frontend is embedded in `aster-launcher.exe`, so no web assets are copied. It
-checks that `crates\aster-launcher\ui\dist\index.html` exists and reports if
-the frontend was not built. `dist\` contains **no mutable**
+`uninstall.exe`, `bin\aster-helper.exe`, `bin\aster-sysinfo.exe`,
+`bin\asterctl.exe`, `hwbridge\`, `cfg\`, `fonts\`, and
+`launcher.default.toml`. `cargo build --release --bins` also builds
+`aster-setup.exe` and `aster-uninstall.exe`; `package-dist.ps1` copies
+`aster-uninstall.exe` as `dist\uninstall.exe`. The Tauri frontend is embedded
+in `aster-launcher.exe`, so no web assets are copied. It checks that
+`crates\aster-launcher\ui\dist\index.html` exists and reports if the
+frontend was not built. `dist\` contains **no mutable**
 `launcher.toml`/`logs\` (state now lives in `%LOCALAPPDATA%\aoostar-rs`), so
 it can be zipped for release or installed with `install.ps1`; quit a running
 `aster-launcher.exe` first.
+
+Build the single-file installer after `package-dist.ps1`:
+
+```powershell
+.\windows\build-setup.ps1
+```
+
+`build-setup.ps1` creates a temporary payload zip from `dist\` (excluding
+`aster-setup.exe`, mutable `launcher.toml`/logs and any install manifest
+marker), validates the required runtime files, sets `ASTER_SETUP_PAYLOAD`,
+rebuilds `aster-setup` (build.rs reads the env var, copies it to
+`$OUT_DIR/payload.zip` and embeds it with `include_bytes!`; when the env var is
+unset an empty marker is embedded and the binary falls back to an adjacent
+`payload.zip` or `dist\` folder with a clear error if absent), and writes
+`aoostar-rs-<ref>-windows-x64-setup.exe` (with matching `.sha256`) in the repo
+root. The `.github/workflows/release-windows.yml` workflow builds the frontend,
+`cargo build --release --bins` (empty-payload setup/uninstall), HwBridge,
+`package-dist.ps1`, the portable zip+checksum, then `build-setup.ps1` and
+uploads both the setup exe (primary) and the portable zip (secondary), plus
+`uninstall.exe` inside the payload/zip. `crates/aster-setup` compiles on Linux
+as a stub/library with cross-platform unit tests and on Windows as the native
+GUI binaries (Win32 subsystem, embedded `requireAdministrator` +
+Common-Controls v6 + PerMonitorV2 manifest, icon/version resources via
+`winresource`).
 
 ## Privilege split (A2)
 
@@ -137,7 +164,8 @@ implemented model is:
 | `aoostar-helper` (`bin\aster-helper.exe`) | **LocalSystem** Windows service (`SERVICE_AUTO_START`, restart on failure) | fixed pipe actions: HwBridge lifecycle + fixed AOOSTAR UART PnP recovery |
 | `hwbridge\HwBridge.exe` | child of `aoostar-helper` (LocalSystem) | PawnIO/LibreHardwareMonitor sensors into `Global\AOOSTAR_HW_STATS_SC` slot 0 |
 
-- **UAC** is required only to run `install.ps1` (install/update/uninstall or
+- **UAC** is required only to run the setup exe / `uninstall.exe` / fallback
+  `install.ps1` (install/update/uninstall or
   explicit repair/`install_helper_service`), never to start the launcher. The
   explicit helper install/repair button lives in onboarding Setup and
   Logs → Diagnostics (and calls `install_helper_service`); opening the app or
@@ -343,11 +371,97 @@ implemented model is:
   helper is running. All onboarding/Logs/About/Home layouts fit the fixed
   920×660 window without page scroll in English/Vietnamese and dark/light.
 
-## Installing with install.ps1
+## Installing with aster-setup.exe (primary)
+
+1. Download `aoostar-rs-<ref>-windows-x64-setup.exe` (and `.sha256`) from the
+   release. It is a single self-contained native Win32 GUI installer with the
+   payload zip embedded. **It is unsigned for now**: Windows SmartScreen may
+   warn about an unknown publisher ("Windows protected your PC"); verify the
+   SHA-256 against the release asset and choose **More info → Run anyway** only
+   if you trust it. Code signing remains deferred C.
+2. Double-click it; the `requireAdministrator` manifest triggers one UAC
+   prompt. The wizard (`~620×424` DIP, PerMonitorV2, no console window) shows:
+   - **Install folder** text box + **Browse...** folder picker (default
+     `C:\Program Files\AOOSTAR LCD`; user-writable folders such as Downloads/
+     Desktop/AppData and protected Windows folders are rejected with a clear
+     error);
+   - **Install helper service** (default checked; enables HwBridge hardware
+     sensors and sleep/UART recovery; when unchecked any old service is
+     stopped/removed and basic mode is reported);
+   - **Create a desktop shortcut** (default off; Start Menu shortcut is always
+     created under `%ProgramData%\Microsoft\Windows\Start Menu\Programs`);
+   - **Launch AOOSTAR LCD when finished** (default on; uses the absolute
+     `explorer.exe` handoff so the app runs as the logged-in user, never
+     elevated).
+   **Install** starts a background worker (Cancel/close disabled while busy)
+   with a progress view; success shows a Finish view (installed path, helper/
+   basic-mode note, **Launch AOOSTAR LCD**, **Close**); failures show an error
+   view with the log path. Logs go to
+   `%LOCALAPPDATA%\aoostar-rs\logs\setup.log` (fallback
+   `%TEMP%\aoostar-setup.log` when LocalAppData is unavailable/unsafe).
+3. Before any stop/migrate/delete/copy the engine requires elevation,
+   normalizes the destination (`GetFullPathNameW`), runs the pure rules
+   (absolute path, not drive root, not a protected Windows/Program Files (x86)/
+   ProgramData folder, not inside the installer/source folder, not under
+   user-writable roots), calls `aster-helper` guard
+   `check_destination_path` (trusted ancestors owner/DACL/no reparse points,
+   existing destination full mask), recognizes the destination (missing/empty,
+   valid `.aoastar-lcd-manifest.json` with product `aoostar-lcd`, or legacy A1
+   footprint), rejects reparse points inside an existing tree, validates the
+   embedded payload zip before extraction (path-safe relative entries, no
+   `..`/drive/absolute/symlinked/special entries, bounds on entry count/size,
+   forbidden `launcher.toml`/`logs`/manifest/`aster-setup.exe`, required files
+   present), and refuses while `aster-launcher.exe` is running. Then it stops
+   `aoostar-helper` (if present), migrates old `<dest>\launcher.toml` and
+   `<dest>\logs\` to `%LOCALAPPDATA%\aoostar-rs` when the user target is
+   absent, deletes only old manifest entries or conservative legacy known files
+   (never recursively deleting the root; unknown files are preserved and
+   reported), removes the root only if it became empty, extracts the payload to
+   a fresh admin-only staging folder under ProgramData (restrictive SDDL ACL
+   via `create_protected_directory`, cleaned up on exit/error), creates the
+   destination with the restrictive ACL at creation time (or locks an existing
+   trusted root with `icacls` `/inheritance:r` + grants + owner), copies files
+   without nesting and creates `cfg\sensors` (never copying `launcher.toml` or
+   logs), writes `.aoastar-lcd-manifest.json` in the same schema as
+   `install.ps1` (sorted entries for every copied file/dir + `cfg/sensors` +
+   manifest itself), calls `aster_helper::guard::ensure_program_data_logs()`
+   (unsafe existing ProgramData entries quarantined; creation-time ACL), sets
+   owner Administrators and verifies the strict 3-ACE restrictive ACL
+   (SYSTEM/Administrators Full, Users read+execute) on the root and every
+   manifest entry plus `check_destination_path`, then installs/updates and
+   verifies the helper service (`<dest>\bin\aster-helper.exe --install-service`,
+   must be Running) when checked, creates/removes shortcuts via raw COM
+   `IShellLinkW`/`IPersistFile`, and writes
+   `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\AOOSTAR LCD`
+   (`DisplayName`, `DisplayVersion` 0.7.1, `Publisher`, `InstallLocation`,
+   `DisplayIcon`, `UninstallString` `"<dest>\uninstall.exe"`, `NoModify`,
+   `NoRepair`, `EstimatedSize`).
+4. Uninstall through **Settings → Apps → Installed apps → AOOSTAR LCD →
+   Uninstall**, which runs `<dest>\uninstall.exe` (same crate/lib, native
+   Win32 GUI, `requireAdministrator`, embedded icon/version, no console). It
+   shows a small confirmation window (explicitly noting user state/ProgramData
+   logs are kept), then a progress view. It performs the same destination
+   recognition/preflight first, refuses while `aster-launcher.exe` runs, removes
+   the helper service (installed helper `--uninstall-service`, direct SCM
+   stop/delete fallback), deletes only manifest/legacy app files (the running
+   `uninstall.exe` is skipped and scheduled for deletion on next restart via
+   `MoveFileExW(..., MOVEFILE_DELAY_UNTIL_REBOOT)` together with the folder if
+   otherwise empty), removes the Start Menu/Public Desktop shortcuts and the
+   Apps & Features registry entry, preserves unknown files, and leaves
+   `%LOCALAPPDATA%\aoostar-rs` and `%ProgramData%\aoostar-rs\logs` intact.
+   Logs go to `%LOCALAPPDATA%\aoostar-rs\logs\uninstall.log` (fallback
+   `%TEMP%\aoostar-uninstall.log`); errors show the log path. Both binaries
+   share the `install.ps1` manifest schema, so you can mix setup exe/
+   `install.ps1` for upgrades and uninstall either way.
+
+## Fallback: installing with install.ps1
+
+The portable zip + elevated `install.ps1` remain available as the advanced/
+fallback path (and for scripted installs):
 
 1. Extract the release zip (`aster-launcher.exe`, `install.ps1`,
-   `launcher.default.toml`, `bin\` incl. `aster-helper.exe`, `hwbridge\`,
-   `cfg\`, `fonts\`).
+   `uninstall.exe`, `launcher.default.toml`, `bin\` incl. `aster-helper.exe`,
+   `hwbridge\`, `cfg\`, `fonts\`).
 2. Open an elevated PowerShell (Run as administrator) in the extracted folder
    and run:
 
@@ -397,8 +511,9 @@ implemented model is:
    Quit**. Closing the window hides it to the tray while the supervisor and
    children keep running. A second launch focuses the existing window via the
    Tauri single-instance plugin instead of starting another supervisor.
-4. Uninstall with `install.ps1 -Uninstall` (elevated); user state in
-   `%LOCALAPPDATA%\aoostar-rs` is preserved unless deleted manually.
+4. Uninstall with `install.ps1 -Uninstall` (elevated) or the installed
+   `uninstall.exe`; user state in `%LOCALAPPDATA%\aoostar-rs` and ProgramData
+   logs are preserved unless deleted manually.
 
 ## Control window, state and logs
 
@@ -560,15 +675,25 @@ Recommended power settings (reduces the chance of a wedged USB port):
   PawnIO or repairing the service. Onboarding can be reopened from About →
   **Replay welcome & tour**.
 - `helper_state: "outdated"` means the service is reachable but speaks a
-  different protocol version; update with `install.ps1`.
+  different protocol version; update with `aster-setup.exe` (or fallback
+  `install.ps1`).
 - If the launcher's `get_setup_status` says `installable: false`, either
   `bin\aster-helper.exe` is missing or the install folder is not protected
   from non-administrators (for example a portable extract in Downloads/Desktop,
   which reports the untrusted-folder reason and refuses UAC/Elevation before
-  `ShellExecuteExW`). Reinstall with elevated `install.ps1` into Program
-  Files; check any path with
+  `ShellExecuteExW`). Reinstall with `aster-setup.exe` (or fallback
+  `install.ps1`) into Program Files; check any path with
   `& 'C:\Program Files\AOOSTAR LCD\bin\aster-helper.exe' --check-destination <path>`.
-- If ProgramData logs are unavailable, check whether `install.ps1` quarantined
+- If the setup/uninstall wizard fails, read the path shown in its error view
+  (`%LOCALAPPDATA%\aoostar-rs\logs\setup.log` or `uninstall.log`; fallback
+  `%TEMP%\aoostar-setup.log` / `aoostar-uninstall.log`). Setup refuses
+  user-writable folders (Downloads/Desktop/AppData), protected system folders,
+  reparse points, and unrecognized non-empty destinations before changing
+  anything. On first launch of an unsigned setup exe, SmartScreen may show
+  "Unknown publisher"; verify SHA-256 and use **More info → Run anyway** if
+  trusted.
+- If ProgramData logs are unavailable, check whether the setup exe/`install.ps1`
+  quarantined
   an unsafe existing `%ProgramData%\aoostar-rs` (renamed to
   `aoostar-rs.insecure-...` or `aoostar-rs.logs.insecure-...`) and created
   fresh dirs; the helper also fails closed to debugger output (and refuses
@@ -725,3 +850,89 @@ Not run in WSL: verify on a real Windows 10/11 x64 machine:
 - [ ] About → Replay welcome & tour reopens Welcome (in-memory), Back/Next/Skip
       work, Open returns to Home and persists again; existing links/quit dialog
       still work.
+
+## Manual QA checklist for aster-setup.exe / uninstall.exe (P13, real Windows)
+
+Not run in WSL (no elevated Windows session); verify on a real Windows 10/11
+x64 test machine/VM. Do not run elevated install tests against the owner's
+real system:
+
+- [ ] SmartScreen/unsigned expectation: downloaded `aoostar-rs-<ref>-windows-x64-setup.exe`
+      shows the documented "Unknown publisher" SmartScreen prompt; SHA-256
+      matches the `.sha256` asset; no code-signing changes in P13.
+- [ ] UAC + manifest: double-clicking the setup exe prompts UAC once
+      (`requireAdministrator`), has no console window, shows the AOOSTAR icon
+      in title/taskbar, and runs at 100%/150%/200% DPI (PerMonitorV2) without
+      clipped controls; title/version `0.7.1`; Common-Controls v6 progress bar
+      renders.
+- [ ] Install view: default destination `C:\Program Files\AOOSTAR LCD`;
+      Browse folder picker works; helper service checkbox default ON; desktop
+      shortcut default OFF; launch checkbox default ON; empty/relative/drive
+      root/`C:\Windows`/`C:\Program Files`/`C:\ProgramData`/Downloads/Desktop/
+      AppData/custom user-owned destination (missing or existing) and a path
+      inside the installer folder are rejected with clear errors before
+      service stop/delete/copy; unrecognized non-empty trusted folder
+      (`D:\Programs` with unrelated files) is refused; `aster-launcher.exe`
+      running blocks install with a clear prompt; Cancel/close work only
+      before/after installing (ignored while busy).
+- [ ] Install flow (fresh Program Files destination): progress view updates
+      step text/progress; staging folder under `%ProgramData%\aoostar-setup-*`
+      is created with restrictive ACL and removed on success/error; files are
+      copied without nesting (`bin\aster-helper.exe`, `uninstall.exe`,
+      `hwbridge\lib\...`, `cfg\sensors\`); no `launcher.toml`/`logs` in the
+      destination; `.aoastar-lcd-manifest.json` lists every copied file/dir +
+      `cfg\sensors` + manifest itself; owner Administrators, protected DACL
+      with SYSTEM/Administrators Full + Users Read+Execute on root and every
+      entry (check `icacls`/Explorer as non-admin cannot write); manifest
+      JSON schema product `aoostar-lcd`, `manifest_version: 1` matches
+      `install.ps1`; ProgramData logs created/verified; Finish view shows path
+      and helper note; helper service Running; launch via `explorer.exe`
+      starts `aster-launcher.exe` as normal user with no extra UAC (verify
+      `whoami /groups` not High); Start Menu shortcut
+      `%ProgramData%\Microsoft\Windows\Start Menu\Programs\AOOSTAR LCD.lnk`
+      works; desktop shortcut absent; Apps & Features shows AOOSTAR LCD 0.7.1
+      / publisher / icon / `UninstallString "<dest>\uninstall.exe"` /
+      NoModify/NoRepair/EstimatedSize.
+- [ ] Install options: desktop shortcut checked creates Public Desktop
+      `AOOSTAR LCD.lnk` and unchecking on a later update removes it; helper
+      service unchecked removes any existing service, shows the basic-mode
+      note, and the app still runs basic mode without HwBridge/UART recovery;
+      launch unchecked does not start the app; error path (e.g. inject a
+      failure) shows the error view + `%LOCALAPPDATA%\aoostar-rs\logs\setup.log`
+      (or `%TEMP%\aoostar-setup.log` fallback) and cleans staging.
+- [ ] Upgrade/update and compatibility: upgrade over a `setup.exe` install
+      keeps unknown files and user `%LOCALAPPDATA%\aoostar-rs` state, stops
+      helper before replacing binaries, updates manifest; old A1 footprint
+      (no manifest) is recognized, migrates `<dest>\launcher.toml` + `logs\` to
+      LocalAppData when absent, removes conservative known legacy files and
+      preserves unknown root files; `install.ps1 -Destination <same>` upgrade
+      over a setup.exe install and `setup.exe` upgrade over an `install.ps1`
+      install both work via the shared manifest; manifest/payload path
+      traversal/symlink/prohibited-mutable rejection has unit coverage and can
+      be spot-checked by tampering a test payload zip/dist fallback.
+- [ ] Uninstaller: Settings → Apps → Uninstall launches `<dest>\uninstall.exe`
+      elevated (UAC manifest), no console, small confirm UI explains user
+      state/ProgramData logs kept; Cancel does nothing; Remove shows progress
+      then result; refuses while `aster-launcher.exe` runs; stops/removes
+      service, removes Start Menu + desktop shortcuts and registry entry,
+      deletes only manifest/legacy files, preserves unknown files and reports
+      leftovers, keeps `%LOCALAPPDATA%\aoostar-rs` and
+      `%ProgramData%\aoostar-rs\logs`; running uninstall.exe is scheduled for
+      deletion at next restart (`MoveFileEx` delay) and the folder is removed
+      at reboot if otherwise empty; uninstall log at
+      `%LOCALAPPDATA%\aoostar-rs\logs\uninstall.log` (or `%TEMP%` fallback);
+      error view shows log path; reinstall after uninstall works.
+- [ ] Portable fallback still works: portable zip contains `uninstall.exe`,
+      `install.ps1`, `bin\aster-helper.exe`, etc.; elevated `install.ps1`
+      creates manifest/ACL/ProgramData/service as before; `install.ps1
+      -Uninstall` removes a setup.exe install and setup/uninstaller remove an
+      `install.ps1` install; `uninstall.exe` from the zip alone without an
+      install does not touch unrelated files (missing/empty destination only
+      cleans app shortcuts/registry/service as documented).
+- [ ] Setup/uninstall logs: `setup.log` / `uninstall.log` are concise,
+      appended with timestamps, capped/rotated at 512 KiB, never written
+      through reparse points, and fallback to `%TEMP%` when LocalAppData is
+      unavailable/unsafe.
+- [ ] Unsigned boundary acknowledged: SmartScreen warning documented in
+      README/docs; signed installer (C) and P11/P12 manual QA items remain
+      outstanding as listed above.
