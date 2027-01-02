@@ -118,6 +118,10 @@ for (const key of [
   'onboarding.ready.helperDescConnected',
   'onboarding.ready.helperDescPending',
   'onboarding.ready.helperDescOff',
+  'onboarding.setup.notInstallable',
+  'onboarding.setup.untrustedFolder',
+  'logs.helper.missingBinary',
+  'logs.helper.untrustedFolder',
 ]) {
   if (!en.has(key)) errors.push(`en is missing dynamic key: ${key}`);
   if (!vi.has(key)) errors.push(`vi is missing dynamic key: ${key}`);

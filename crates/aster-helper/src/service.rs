@@ -107,11 +107,11 @@ fn last_error() -> std::io::Error {
 }
 
 pub(crate) fn log_line(message: &str) {
-    aster_launcher_core::logging::append_line(&helper_log_path(), message);
+    crate::logging::append_line_best_effort(&helper_log_path(), message);
 }
 
 fn log_line_to(path: &Path, message: &str) {
-    aster_launcher_core::logging::append_line(path, message);
+    crate::logging::append_line_best_effort(path, message);
 }
 
 fn current_exe_path() -> Result<PathBuf, String> {
@@ -150,6 +150,24 @@ pub(crate) fn cli_main() -> i32 {
                 2
             }
         },
+        Some("--check-destination") => {
+            if args.len() != 2 || args[1].is_empty() {
+                eprintln!("aster-helper: --check-destination requires exactly one path argument");
+                print_usage();
+                return 2;
+            }
+            // Read-only preflight: never initialize service/logs or write.
+            match guard::check_destination_path(Path::new(&args[1])) {
+                Ok(()) => {
+                    println!("destination path is safe: {}", args[1]);
+                    0
+                }
+                Err(err) => {
+                    eprintln!("aster-helper: unsafe destination {}: {err}", args[1]);
+                    1
+                }
+            }
+        }
         Some("--version") => {
             println!("aster-helper {HELPER_VERSION} (protocol {PROTOCOL_VERSION})");
             0
@@ -175,6 +193,7 @@ fn print_usage() {
          Usage:\n\
            aster-helper --install-service     (elevated) register/update/start the service\n\
            aster-helper --uninstall-service   (elevated) stop and delete the service\n\
+           aster-helper --check-destination <path>  read-only ACL/ancestor/reparse preflight\n\
            aster-helper --version\n\
            aster-helper                       (started by the Windows SCM)"
     );
@@ -322,12 +341,13 @@ fn stop_service_if_running(service: SC_HANDLE) -> Result<(), String> {
 }
 
 fn install_service() -> Result<(), String> {
+    let exe = current_exe_path()?;
+    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+    let install_dir = crate::install_root_from_exe(&exe)?;
     guard::verify_install_dir()
         .map_err(|reason| format!("refusing to install helper service: {reason}"))?;
     require_elevated()?;
 
-    let exe = current_exe_path()?;
-    let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
     let binary_path = format!("\"{}\"", exe.display());
     let name_w = wide_str(SERVICE_NAME);
     let display_w = wide_str(SERVICE_DISPLAY_NAME);
@@ -488,8 +508,9 @@ fn install_service() -> Result<(), String> {
     }
     wait_result?;
     log_line(&format!(
-        "service installed/updated from {} (created={created}) and started",
-        exe.display()
+        "service installed/updated from {} (root {}, created={created}) and started",
+        exe.display(),
+        install_dir.display()
     ));
     Ok(())
 }
@@ -808,19 +829,11 @@ impl HelperRuntime {
                 self.hwbridge_exe.display()
             ));
         }
-        if let Some(parent) = self.hwbridge_log_path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
-        }
-        aster_launcher_core::logging::rotate_if_larger(
-            &self.hwbridge_log_path,
-            aster_launcher_core::logging::MAX_LOG_BYTES,
-        );
-        let log_file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.hwbridge_log_path)
-            .map_err(|err| format!("cannot open {}: {err}", self.hwbridge_log_path.display()))?;
+        // Verify the ProgramData log directory/file (owner/DACL/reparse/
+        // hardlink) and open a safe append handle; rotation happens inside
+        // the verified path. If unsafe, refuse to spawn rather than write to
+        // an attacker-controlled location.
+        let log_file = crate::logging::open_hwbridge_log(&self.hwbridge_log_path)?;
         let log_file_err = log_file
             .try_clone()
             .map_err(|err| format!("cannot clone hwbridge log handle: {err}"))?;
@@ -1355,10 +1368,8 @@ unsafe fn create_pipe_instance() -> Result<HANDLE, String> {
 
 // SAFETY: `pipe` is a valid overlapped named-pipe handle.
 unsafe fn serve_loop(stop_event: HANDLE, mark_running: impl FnOnce()) -> Result<(), String> {
-    let install_dir = current_exe_path()?
-        .parent()
-        .ok_or_else(|| "helper executable has no parent directory".to_string())?
-        .to_path_buf();
+    let exe = current_exe_path()?;
+    let install_dir = crate::install_root_from_exe(&exe)?;
     guard::verify_install_dir()
         .map_err(|reason| format!("install directory guard refused service startup: {reason}"))?;
 

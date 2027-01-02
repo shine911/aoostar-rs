@@ -142,6 +142,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   threshold, so the LCD always showed RAM at 85 °C.
 
 ### Security
+- P11 security hotfix: shared `aster_helper::install_root_from_exe()`
+  (fixes the `bin\bin` root bug in guard/service/install), guard required
+  files include `HwBridge.exe.config` + `LibreHardwareMonitorLib.dll`,
+  inherit-only ACEs skipped for objects/ancestors, ancestor narrow hijack mask
+  with trusted owner checks and drive-root DELETE exception (default
+  `C:\Program Files`/`C:\ProgramData` chains accepted); new read-only
+  `aster-helper --check-destination <path>` shared by installer and launcher;
+  `get_setup_status().installable` requires a trusted install folder and
+  `install_helper_service` repeats the guard before UAC (portable extracts
+  report `installable:false` with untrusted guidance; signed installer C still
+  deferred).
+- P11 ProgramData/log hygiene: `%ProgramData%\aoostar-rs` + `logs` created
+  with restrictive owner/DACL at creation time (`DirectorySecurity`); unsafe
+  existing ProgramData paths are quarantined by rename (`.insecure-<timestamp>-
+  <random>`, no in-place ACL fixes/recursive delete, rename failure stops);
+  helper verifies ProgramData/ancestors/log dirs/files before every first
+  write/reopen/rotation (owner/DACL/inherit-only/reparse/hardlinks), opens log
+  files with `CREATE_NEW`/`FILE_FLAG_OPEN_REPARSE_POINT` + post-open handle
+  checks, fails closed to debugger output if unsafe, and passes a verified
+  handle for HwBridge stdout/stderr; `-Uninstall` leaves ProgramData logs.
+- P11 installer safety: destination preflight via `--check-destination` and
+  recognition (missing/empty, `.aoostar-lcd-manifest.json` marker/manifest, or
+  legacy A1 footprint) before any service stop/running check/migration/delete;
+  refuses unrecognized non-empty destinations (e.g. `-Destination D:\Programs`)
+  before touching anything; writes `.aoostar-lcd-manifest.json` listing every
+  placed entry, locks/includes it in ACL verify, copies without nesting;
+  upgrade/uninstall delete only manifest entries (or conservative known legacy
+  A1 files), leave/report unknown files, remove root only when empty and never
+  recursively delete the destination; creation-time restrictive ACL for new
+  destination dirs; new i18n untrusted-folder guidance (211 keys en/vi).
 - UI links no longer expose an arbitrary `open_url(url)` command: `open_link(link)`
   accepts only fixed IDs mapped to hardcoded repository/license/upstream/contributor
   GitHub URLs and the PawnIO download page (`repo`, `issues`, `releases`, `license_mit`,

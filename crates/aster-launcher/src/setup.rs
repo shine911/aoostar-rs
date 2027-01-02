@@ -153,8 +153,51 @@ fn registry_key_exists(subkey: &str) -> Result<bool, String> {
     }
 }
 
+/// User-facing reason when the install folder is user-writable/untrusted.
+/// The launcher UI matches the "not protected from non-administrators" prefix
+/// to show untrusted-folder guidance instead of a missing-binary message.
+pub const UNTRUSTED_INSTALL_REASON: &str = "Install folder is not protected from non-administrators — run install.ps1 from an elevated PowerShell to install into C:\\Program Files\\AOOSTAR LCD";
+
+/// Pure installability decision used by [`build_setup_status`]: Windows AND
+/// helper executable present AND the install guard accepted the folder tree
+/// (root + ancestors + required files). Portable extracts in Downloads/Desktop
+/// fail the guard and report `installable: false`.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub fn installable_from_signals(
+    is_windows: bool,
+    helper_exe_present: bool,
+    guard_ok: bool,
+) -> bool {
+    is_windows && helper_exe_present && guard_ok
+}
+
+/// Pure pre-UAC decision for `install_helper_service`: missing binary or an
+/// untrusted/unprotected install folder refuses before requesting elevation
+/// (no UAC prompt). Defense-in-depth only — the real boundary is a signed
+/// installer.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub fn helper_install_precheck(
+    helper_exe_present: bool,
+    guard_result: Result<(), String>,
+) -> Result<(), String> {
+    if !helper_exe_present {
+        return Err(
+            "Helper executable not found. Reinstall AOOSTAR LCD with install.ps1 from an \
+             elevated PowerShell (the portable/portable-only copy has no bin\\aster-helper.exe)."
+                .to_string(),
+        );
+    }
+    if let Err(reason) = guard_result {
+        return Err(format!(
+            "Refusing to request Administrator rights: {UNTRUSTED_INSTALL_REASON}. \
+             The install folder guard rejected the folder: {reason}"
+        ));
+    }
+    Ok(())
+}
+
 /// Builds the setup status by probing the helper service and (on Windows)
-/// best-effort PawnIO presence. Never panics.
+/// best-effort PawnIO presence and install-folder trust. Never panics.
 pub fn build_setup_status(install_dir: &Path) -> SetupStatusDto {
     let probe: HelperProbe = aster_helper::probe::probe_helper(install_dir);
     let helper_exe_present = aster_helper::helper_executable_path(install_dir).is_file();
@@ -165,12 +208,22 @@ pub fn build_setup_status(install_dir: &Path) -> SetupStatusDto {
         None
     };
     let is_windows = platform == "windows";
+    let guard_result = if is_windows && helper_exe_present {
+        aster_helper::guard::verify_install_dir_at(install_dir)
+    } else {
+        Ok(())
+    };
     let mut reasons = probe.reasons;
     if is_windows && !helper_exe_present {
         reasons.push(
             "bin\\aster-helper.exe is missing from the install folder; reinstall with install.ps1"
                 .to_string(),
         );
+    }
+    if is_windows && helper_exe_present {
+        if let Err(reason) = &guard_result {
+            reasons.push(format!("{UNTRUSTED_INSTALL_REASON} ({reason})"));
+        }
     }
     SetupStatusDto {
         platform,
@@ -182,7 +235,7 @@ pub fn build_setup_status(install_dir: &Path) -> SetupStatusDto {
         sensors_healthy: probe.sensors_healthy,
         uart_recovery_available: probe.uart_recovery_available,
         pawnio_state: pawnio_state(),
-        installable: helper_exe_present && is_windows,
+        installable: installable_from_signals(is_windows, helper_exe_present, guard_result.is_ok()),
         service_name,
         reasons,
     }
@@ -212,14 +265,48 @@ pub fn install_helper_service(install_dir: &Path) -> Result<SetupStatusDto, Stri
 #[cfg(windows)]
 fn install_helper_service_windows(install_dir: &Path) -> Result<SetupStatusDto, String> {
     let helper = aster_helper::helper_executable_path(install_dir);
-    if !helper.is_file() {
+    let helper_exe_present = helper.is_file();
+    let guard_result = if helper_exe_present {
+        aster_helper::guard::verify_install_dir_at(install_dir)
+    } else {
+        Ok(())
+    };
+    // Repeat the trusted-folder check BEFORE ShellExecuteExW/runas: an
+    // untrusted/user-writable folder must never trigger a UAC prompt.
+    helper_install_precheck(helper_exe_present, guard_result)?;
+
+    let canonical_install = std::fs::canonicalize(install_dir).map_err(|err| {
+        format!(
+            "cannot canonicalize install folder {}: {err}",
+            install_dir.display()
+        )
+    })?;
+    let canonical_helper = std::fs::canonicalize(&helper)
+        .map_err(|err| format!("cannot canonicalize helper {}: {err}", helper.display()))?;
+    let expected_helper = aster_helper::helper_executable_path(&canonical_install);
+    if !canonical_helper
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&expected_helper.to_string_lossy())
+    {
         return Err(format!(
-            "Helper executable not found at {}. Reinstall AOOSTAR LCD with install.ps1 from an \
-             elevated PowerShell (the portable/portable-only copy has no bin\\aster-helper.exe).",
-            helper.display()
+            "Refusing to start the helper installer: {} resolves to {}, expected {}",
+            helper.display(),
+            canonical_helper.display(),
+            expected_helper.display()
         ));
     }
-    let exit_code = shell_execute_runas(&helper, "--install-service")?;
+    let derived_root = aster_helper::install_root_from_exe(&canonical_helper)?;
+    if !derived_root
+        .to_string_lossy()
+        .eq_ignore_ascii_case(&canonical_install.to_string_lossy())
+    {
+        return Err(format!(
+            "Refusing to start the helper installer: {} is not under {}",
+            canonical_helper.display(),
+            canonical_install.display()
+        ));
+    }
+    let exit_code = shell_execute_runas(&canonical_helper, "--install-service")?;
     if exit_code != 0 {
         return Err(format!(
             "Helper service installation failed (exit code {exit_code}). Run install.ps1 from an \
@@ -425,6 +512,33 @@ mod tests {
             "helper service 'aoostar-helper' is not installed"
         );
         assert!(value.get("helperState").is_none());
+    }
+
+    #[test]
+    fn installable_requires_windows_helper_binary_and_trusted_folder() {
+        assert!(installable_from_signals(true, true, true));
+        assert!(!installable_from_signals(false, true, true));
+        assert!(!installable_from_signals(true, false, true));
+        assert!(!installable_from_signals(true, true, false));
+        assert!(!UNTRUSTED_INSTALL_REASON.is_empty());
+        assert!(UNTRUSTED_INSTALL_REASON.contains("not protected from non-administrators"));
+        assert!(UNTRUSTED_INSTALL_REASON.contains("C:\\Program Files\\AOOSTAR LCD"));
+        assert_eq!(installable_from_signals(false, false, false), false);
+    }
+
+    #[test]
+    fn helper_install_precheck_refuses_missing_or_untrusted_before_uac() {
+        assert!(helper_install_precheck(true, Ok(())).is_ok());
+        let missing = helper_install_precheck(false, Ok(())).unwrap_err();
+        assert!(missing.contains("Helper executable not found"));
+        let untrusted =
+            helper_install_precheck(true, Err("user-writable".to_string())).unwrap_err();
+        assert!(untrusted.contains("Refusing to request Administrator rights"));
+        assert!(untrusted.contains("not protected from non-administrators"));
+        assert!(untrusted.contains("user-writable"));
+        // Missing binary wins even if the guard also failed.
+        let both = helper_install_precheck(false, Err("user-writable".to_string())).unwrap_err();
+        assert!(both.contains("Helper executable not found"));
     }
 
     #[test]

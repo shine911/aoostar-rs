@@ -148,6 +148,35 @@ export function helperLogsDescriptionKey(status: SetupStatusDto | null | undefin
   return 'logs.helper.descOff';
 }
 
+
+/** True when the setup-status reasons indicate the install folder itself is
+ *  user-writable/untrusted (portable extract outside Program Files). */
+export function isUntrustedInstallReason(status: SetupStatusDto | null | undefined): boolean {
+  if (!status) return false;
+  const text = status.reasons.join(' ').toLowerCase();
+  return (
+    text.includes('not protected from non-administrators') ||
+    text.includes('not protected') ||
+    text.includes('untrusted') ||
+    text.includes('user-writable')
+  );
+}
+
+/** Guidance key shown when installable === false, per surface (Setup/Logs). */
+export function helperInstallGuidanceKey(
+  status: SetupStatusDto | null | undefined,
+  surface: 'onboarding' | 'logs',
+): string {
+  if (isUntrustedInstallReason(status)) {
+    return surface === 'onboarding'
+      ? 'onboarding.setup.untrustedFolder'
+      : 'logs.helper.untrustedFolder';
+  }
+  return surface === 'onboarding'
+    ? 'onboarding.setup.notInstallable'
+    : 'logs.helper.missingBinary';
+}
+
 /** PawnIO callout in Setup and status meta in Logs. */
 export function pawnioPresentation(
   state: PawnioState | null | undefined,

@@ -6,6 +6,7 @@
     canOfferHelperInstall,
     helperChip,
     helperInstallErrorKind,
+    helperInstallGuidanceKey,
     helperLogsDescriptionKey,
     isHelperRunning,
     pawnioPresentation,
@@ -56,6 +57,7 @@
   const helperRunning = $derived(isHelperRunning(setupStatus));
   const installErrorKind = $derived(helperInstallErrorKind(helperInstallError));
   const helperDescKey = $derived(helperLogsDescriptionKey(setupStatus));
+  const installGuidanceKey = $derived(helperInstallGuidanceKey(setupStatus, 'logs'));
 
   const LOG_FILE_NAME = 'launcher.log';
   const LOG_TAIL_LINES = 200;
@@ -228,7 +230,7 @@
         </p>
       {/if}
       {#if setupStatus && !setupStatus.installable && !helperRunning && setupStatus.helper_state !== 'unsupported'}
-        <p class="helper-diag-guidance">{$t('logs.helper.missingBinary')}</p>
+        <p class="helper-diag-guidance">{$t(installGuidanceKey)}</p>
       {/if}
     </section>
   {/if}

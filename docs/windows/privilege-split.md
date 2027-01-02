@@ -1,37 +1,45 @@
 # Windows privilege split (A2 design memo)
 
-Status: **implemented (A2 backend P8 + A2-2 onboarding UI P9)** — this memo
-remains the design baseline. Implemented pieces: `aster-launcher.exe` is
-`asInvoker` (manifest and build.rs updated); writable state moved to
+Status: **implemented (A2 backend P8 + A2-2 onboarding P9 + P11 security
+hotfix)** — this memo remains the design baseline. Implemented pieces:
+`aster-launcher.exe` is `asInvoker`; writable state moved to
 `%LOCALAPPDATA%\aoostar-rs`; `crates/aster-helper` (Rust `windows-sys`
 LocalSystem service `aoostar-helper`) owns HwBridge lifecycle and fixed UART
 PnP recovery; the pipe uses SDDL `PIPE_SDDL` with client session/executable
-validation and the fixed JSON protocol; `Global\AOOSTAR_HW_STATS_SC` is
-created with `HELPER_SHM_SDDL` (SYSTEM/Administrators full, Interactive Users
-read-only) and HwBridge writes it via `--shm-global` while `asterctl` opens it
-read-only; the A1 install guard moved to `crates/aster-helper/src/guard.rs`
-and checks `--install-service` and service startup; `install.ps1` now
-installs/updates/uninstalls the service (`-NoService`, `-NoLaunch`,
-`-Uninstall`) and migrates old A1 Program Files config/logs to LocalAppData;
-`windows/package-dist.ps1` ships `bin\aster-helper.exe` and
-`launcher.default.toml` with no mutable state. The onboarding UI consumes
-`get_setup_status` + `install_helper_service` for the Windows Setup step,
-Logs Diagnostics helper card and Home banner, persists completion in
-`ui-state.json`, shows the window on first run (hidden-to-tray once completed),
-offers the fixed `pawnio` download link, and replays from About; Linux/macOS
-skips Setup and shows a 3-step flow.
+validation and the fixed JSON protocol; `Global\AOOSTAR_HW_STATS_SC` uses
+`HELPER_SHM_SDDL` and `asterctl` opens it read-only; the guard (`guard.rs`)
+checks `--install-service`/service startup, derives the install root once via
+`install_root_from_exe` (fixing the `bin\bin` bug), requires
+`HwBridge.exe.config` + `LibreHardwareMonitorLib.dll`, skips `INHERIT_ONLY_ACE`
+entries, uses the narrow hijack mask for ancestors (trusted owner kept;
+drive-root ancestors ignore DELETE), and uses the full mask for root/tree.
+`install.ps1` calls `aster-helper --check-destination <path>` as the single
+read-only path/ancestor ACL preflight; the launcher uses the same guard for
+`installable` and repeats it before UAC (defense-in-depth; signed installer is
+the real boundary, C deferred). `%ProgramData%\aoostar-rs` + `logs` are
+created with restrictive ACL at creation time via `DirectorySecurity`; unsafe
+existing entries are quarantined by rename (no in-place ACL fixes/recursive
+delete); the helper verifies ProgramData/ancestors/log dirs/files before every
+write/reopen/rotation and fails closed to debugger output, opening log files
+with safe flags/handle checks (no reparse/hardlinks) and passing a verified
+handle to HwBridge. Installer writes `.aoostar-lcd-manifest.json` listing every
+placed entry; upgrades/uninstall delete only manifest entries (or conservative
+known legacy A1 files), leave/report unknown files, remove root only if empty,
+and refuse unrecognized non-empty destinations before stopping service or
+touching files. Onboarding UI (P9/P10) consumes `get_setup_status` +
+`install_helper_service`, persists `ui-state.json`, and shows untrusted-folder
+guidance when `installable:false`.
 
-Deviations/remaining from this memo: installer migration also copies old A1
-`logs\` to LocalAppData (in addition to the launcher's own legacy
-`launcher.toml` fallback); helper/HwBridge logs live in
-`%ProgramData%\aoostar-rs\logs\`; the helper IPC/client live in the
-`aster-helper` crate (`src/lib.rs`, `client.rs`, `probe.rs`, `service.rs`);
-onboarding state is a small `ui-state.json` in the per-user state directory
-(`onboarding_version: 1`, `onboarding_completed`); code signing/workflow
-hardening (C) is still deferred. PawnIO/LibreHardwareMonitor in session 0,
-shared-memory visibility, service install/update and real Windows UAC flows
-from onboarding/Logs still require real Windows manual QA (see
-`docs/windows/README.md`).
+Deviations/remaining: installer migration also copies old A1 `logs\` to
+LocalAppData; helper/HwBridge logs live in `%ProgramData%\aoostar-rs\logs\`;
+the helper IPC/client live in `aster-helper`; onboarding state is a small
+`ui-state.json`; code signing/workflow hardening (C) is deferred — the
+extracted installer/zip is user-writable before elevation and the real
+distribution boundary is a signed installer, not `--check-destination`/guard.
+Real Windows manual QA is still required for PawnIO/session 0,
+shared-memory visibility, service install/update, UAC flows, ProgramData
+quarantine/creation ACL, manifest upgrade/uninstall, helper safe logs and
+drive-root/ancestor checks (see `docs/windows/README.md`).
 
 ## Problem statement (pre-A2 / A1 baseline)
 
@@ -277,17 +285,20 @@ QA is required before replacing A1.
 
 ## Implemented position (A2 backend)
 
-The A2 privilege split is now implemented as recommended above: the
-launcher/`asterctl`/`aster-sysinfo` run `asInvoker`; a single LocalSystem
+The A2 privilege split plus P11 hardening is now implemented: launcher/
+`asterctl`/`aster-sysinfo` run `asInvoker`; the single LocalSystem
 `aster-helper` service owns HwBridge and fixed UART PnP recovery; state lives
-in `%LOCALAPPDATA%\aoostar-rs`; the helper install-directory guard (moved from
-A1) protects `--install-service` and service startup; pipe/global-shm DACLs and
-fixed-action protocol are documented in `docs/windows/README.md` and
-`crates/aster-launcher/README.md`. Hash pinning remains unnecessary as a
-boundary; a future C phase can add Authenticode signing and optional
-install-time hash verification as defense-in-depth. The A2-2 onboarding UI is
-implemented as the consumer of `get_setup_status`/`install_helper_service` and
-`SetupStatusDto` (Welcome/Setup/Quick tour/Ready, persisted `ui-state.json`,
-PawnIO download link, Logs Diagnostics helper card, Home helper banner and
-About replay); real Windows runtime/UAC/session-0 verification remains manual
-QA.
+in `%LOCALAPPDATA%\aoostar-rs`; the install guard (`install_root_from_exe`,
+ancestor narrow mask/drive-root DELETE exception/inherit-only skipping,
+required config/LLM DLL) protects `--install-service` and service startup;
+`--check-destination` is the read-only preflight for installer/launcher;
+ProgramData logs use creation-time ACLs, quarantine-by-rename and runtime
+verified logging (fail closed, safe HwBridge handle); installer manifest
+`.aoostar-lcd-manifest.json` enables selective upgrade/uninstall without
+recursive folder deletion and destination recognition refuses unrelated
+folders. Pipe/global-shm DACLs and fixed-action protocol remain documented in
+`docs/windows/README.md` and `crates/aster-launcher/README.md`. Hash pinning
+remains unnecessary as a boundary; **code signing (C) is still deferred and is
+the real boundary for the user-writable downloaded installer/zip**. The A2-2
+onboarding UI (P9/P10) remains implemented; real Windows runtime/UAC/session-0/
+ACL/manifest/log quarantine verification remains manual QA.

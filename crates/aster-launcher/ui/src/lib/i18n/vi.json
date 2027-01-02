@@ -96,7 +96,8 @@
       "pawnioUnknown": "Không rõ",
       "downloadPawnio": "Tải PawnIO",
       "installedToast": "Đã cài đặt và khởi chạy dịch vụ trợ giúp.",
-      "descStatusUnavailable": "Chưa có trạng thái thiết lập. Nhấn Kiểm tra lại để truy vấn dịch vụ trợ giúp."
+      "descStatusUnavailable": "Chưa có trạng thái thiết lập. Nhấn Kiểm tra lại để truy vấn dịch vụ trợ giúp.",
+      "untrustedFolder": "Thư mục cài đặt không được bảo vệ khỏi tài khoản không phải quản trị viên. Hãy chạy install.ps1 trong PowerShell với quyền Quản trị viên để cài vào C:\\Program Files\\AOOSTAR LCD."
     }
   },
   "about": {
@@ -189,7 +190,8 @@
       "installedSuccess": "Đã cài đặt và khởi chạy dịch vụ trợ giúp.",
       "notInstallable": "Không thể cài dịch vụ trợ giúp từ đây vì thiếu bin\\aster-helper.exe. Hãy chạy lại install.ps1 để sửa bản cài đặt.",
       "statusError": "Không thể kiểm tra trạng thái thiết lập: {error}",
-      "notConnected": "Không có trạng thái — hãy kiểm tra lại thiết lập."
+      "notConnected": "Không có trạng thái — hãy kiểm tra lại thiết lập.",
+      "untrustedFolder": "Thư mục cài đặt không được bảo vệ khỏi tài khoản không phải quản trị viên nên không thể cài dịch vụ trợ giúp từ đây. Hãy chạy install.ps1 trong PowerShell với quyền Quản trị viên để cài vào C:\\Program Files\\AOOSTAR LCD."
     },
     "pawnio": {
       "notDetectedTitle": "Trình điều khiển PawnIO",

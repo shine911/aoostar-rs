@@ -7,6 +7,7 @@
     canOfferHelperInstall,
     helperChip,
     helperInstallErrorKind,
+    helperInstallGuidanceKey,
     helperReady,
     helperReadyDescriptionKey,
     isHelperRunning,
@@ -58,6 +59,7 @@
   const chip = $derived(helperChip(setupStatus));
   const offerInstall = $derived(canOfferHelperInstall(setupStatus));
   const installable = $derived(Boolean(setupStatus?.installable));
+  const installGuidanceKey = $derived(helperInstallGuidanceKey(setupStatus, 'onboarding'));
   const pawnio = $derived(isWindows ? pawnioPresentation(setupStatus?.pawnio_state) : null);
   const readyHelper = $derived(helperReady(setupStatus));
   const readyHelperDescKey = $derived(helperReadyDescriptionKey(setupStatus));
@@ -306,7 +308,7 @@
                 </p>
               {/if}
               {#if setupStatus && !installable && !helperRunning && setupStatus.helper_state !== 'unsupported'}
-                <p class="helper-guidance">{$t('onboarding.setup.notInstallable')}</p>
+                <p class="helper-guidance">{$t(installGuidanceKey)}</p>
               {/if}
               {#if !setupStatus && !setupError}
                 <p class="helper-guidance">{$t('onboarding.setup.notConnected')}</p>

@@ -4,8 +4,10 @@ import {
   canOfferHelperInstall,
   helperChip,
   helperInstallErrorKind,
+  helperInstallGuidanceKey,
   helperLogsDescriptionKey,
   helperReady,
+  isUntrustedInstallReason,
   helperReadyDescriptionKey,
   isHelperRunning,
   needsOnboarding,
@@ -168,4 +170,25 @@ test('needsOnboarding tolerates missing completion state', () => {
   assert.equal(needsOnboarding(null), true);
   assert.equal(needsOnboarding({ onboarding_version: 1, onboarding_completed: false }), true);
   assert.equal(needsOnboarding({ onboarding_version: 1, onboarding_completed: true }), false);
+});
+
+test('install guidance distinguishes untrusted folders from missing binary', () => {
+  const untrusted = status({
+    installable: false,
+    reasons: [
+      'Install folder is not protected from non-administrators — run install.ps1 from an elevated PowerShell to install into C:\\Program Files\\AOOSTAR LCD (user-writable)',
+    ],
+  });
+  const missing = status({
+    installable: false,
+    reasons: ['bin\\aster-helper.exe is missing from the install folder; reinstall with install.ps1'],
+  });
+  assert.equal(isUntrustedInstallReason(untrusted), true);
+  assert.equal(isUntrustedInstallReason(missing), false);
+  assert.equal(isUntrustedInstallReason(null), false);
+  assert.equal(helperInstallGuidanceKey(untrusted, 'onboarding'), 'onboarding.setup.untrustedFolder');
+  assert.equal(helperInstallGuidanceKey(untrusted, 'logs'), 'logs.helper.untrustedFolder');
+  assert.equal(helperInstallGuidanceKey(missing, 'onboarding'), 'onboarding.setup.notInstallable');
+  assert.equal(helperInstallGuidanceKey(missing, 'logs'), 'logs.helper.missingBinary');
+  assert.equal(helperInstallGuidanceKey(null, 'onboarding'), 'onboarding.setup.notInstallable');
 });

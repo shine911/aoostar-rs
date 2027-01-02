@@ -64,10 +64,19 @@ replaced).
   service (`aster_helper::probe::probe_helper`) + best-effort PawnIO detection
   (driver file `%SystemRoot%\System32\drivers\PawnIO.sys` and
   `HKLM\SYSTEM\CurrentControlSet\Services\PawnIO[.sys]` keys; never errors
-  out), and on Windows installs/updates the helper via elevated
-  `ShellExecuteExW(verb="runas")` on the fixed
-  `<install>\bin\aster-helper.exe --install-service` (UAC cancel -> friendly
-  error; waits for exit and polls the refreshed status). Non-Windows returns
+  out). P11: `installable` = Windows + `bin\aster-helper.exe` exists + the
+  install folder passes `aster_helper::guard::verify_install_dir_at` (root,
+  ancestors, required tree including `HwBridge.exe.config` +
+  `LibreHardwareMonitorLib.dll`, no reparse); failures add the clear
+  `UNTRUSTED_INSTALL_REASON` (`Install folder is not protected from
+  non-administrators — run install.ps1 ... C:\Program Files\AOOSTAR LCD`).
+  `helper_install_precheck` is a pure pre-UAC decision; on Windows
+  `install_helper_service_windows` repeats the guard **before**
+  `ShellExecuteExW(verb="runas")`, verifies canonical
+  `<install>\bin\aster-helper.exe` via `aster_helper::install_root_from_exe`,
+  then runs the fixed helper `--install-service` (UAC cancel -> friendly error;
+  waits for exit and polls refreshed status). This is defense-in-depth only
+  (signed installer/C is the real boundary). Non-Windows returns
   `helper_state: "unsupported"`, `pawnio_state: "not_applicable"` and a clear
   error from `install_helper_service`. The onboarding Setup, Logs Diagnostics
   card and Home helper banner consume this DTO/command (no UAC on app start).
@@ -265,14 +274,15 @@ ui/
 ### i18n
 
 - `src/lib/i18n/en.json` and `vi.json` are nested JSON with **identical key
-  sets** (209 keys): existing `header.*`, `tabs.*`, `themes.0`..`themes.3`,
+  sets** (211 keys): existing `header.*`, `tabs.*`, `themes.0`..`themes.3`,
   `refresh.*`, `display.*`, `actions.*`, `logs.*` (plus `logs.helper.*` helper
-  card/PawnIO strings), `about.*` (incl. `about.roles.*` and `about.replay`),
-  `quit.*`, `toast.*`, `errors.*`, plus new `onboarding.*` (steps, welcome,
-  setup, PawnIO, tour, ready, skip/back labels), `helper.*` (`states.*`,
-  `ready.*`, `errors.*`) and `home.*` (helper banner). All visible UI copy goes
-  through `$t(key, params?)`; only proper names, URLs/handles, license/tech
-  names, raw log lines and paths stay literal.
+  card/PawnIO/untrusted-folder strings), `about.*` (incl. `about.roles.*` and
+  `about.replay`), `quit.*`, `toast.*`, `errors.*`, plus new `onboarding.*`
+  (steps, welcome, setup incl. untrusted-folder guidance, PawnIO, tour, ready,
+  skip/back labels), `helper.*` (`states.*`, `ready.*`, `errors.*`) and
+  `home.*` (helper banner). All visible UI copy goes through `$t(key,
+  params?)`; only proper names, URLs/handles, license/tech names, raw log lines
+  and paths stay literal.
 - Locale selection: `localStorage["aster-launcher.locale"]` (`en`/`vi`) if
   present, otherwise `navigator.language` starting with `vi` selects `vi`,
   else `en`. There is no language-switcher UI in the MVP; calling
@@ -283,7 +293,7 @@ ui/
 - `npm run verify:i18n` (also run first by `npm run check`) verifies en/vi key
   parity, non-empty strings, dynamic theme/display/about-role/onboarding/helper
   mapping keys, and literal `$t` / `translate` usages in `src/`. It currently
-  reports **209 keys** in both files with identical key sets.
+  reports **211 keys** in both files with identical key sets.
 - `npm run test:logic` runs `scripts/onboarding.test.ts` with Node's built-in
   test runner (Node >=22.6 type stripping; CI uses Node 24) covering step lists,
   helper chip/Ready mapping, banner/install gating, UAC-cancel classification,
@@ -531,17 +541,22 @@ Field semantics:
 - `reasons`: concise diagnostics for non-running/outdated/unavailable states.
 
 `install_helper_service` (Windows): locates `bin\aster-helper.exe` (missing ->
-error guiding to run `install.ps1`), runs it elevated with `ShellExecuteExW`
+error guiding to run `install.ps1`), repeats the install-folder guard and
+canonical helper-path check **before** `ShellExecuteExW`/`runas` (untrusted or
+user-writable folder refuses with no UAC prompt), then runs it elevated with
 verb `runas`, parameters `--install-service`, `lpDirectory` install dir,
 `SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI`, hidden window; UAC cancel
 (1223) -> friendly error; nonzero exit -> error; success waits up to 10 s for
 `helper_available` and returns the refreshed `SetupStatusDto` (or a clear
 error). The launcher itself stays `asInvoker`. On Linux/macOS the command
 returns a clear Windows-only error. The Svelte UI uses these in onboarding
-Setup, the Logs Diagnostics helper card and the Home helper banner; TS
-types/wrappers are exported in `types.ts`/`api.ts` (`SetupStatusDto`,
-`PawnioState`, `UiStateDto`, `getSetupStatus`, `installHelperService`,
-`getUiState`, `completeOnboarding`).
+Setup, the Logs Diagnostics helper card and the Home helper banner; when
+`installable:false` and `reasons` indicate an untrusted folder, the guidance
+uses `onboarding.setup.untrustedFolder`/`logs.helper.untrustedFolder` (en/vi)
+instead of the missing-binary text. TS types/wrappers are exported in
+`types.ts`/`api.ts` (`SetupStatusDto`, `PawnioState`, `UiStateDto`,
+`getSetupStatus`, `installHelperService`, `getUiState`,
+`completeOnboarding`).
 
 ## Packaging notes (P4)
 

@@ -169,20 +169,72 @@ implemented model is:
   `%ProgramData%\aoostar-rs\logs\` (`aster-helper.log`, `hwbridge.log`).
   `install.ps1` calls `bin\aster-helper.exe --install-service` (idempotent
   update) and verifies the service is running; `-NoService` skips that step.
-- **Helper startup guard**: the A1 install guard moved from the launcher to
-  `crates/aster-helper/src/guard.rs`. Both `--install-service` and service
-  startup verify the helper's own install directory before doing anything
-  privileged: reject symlink/junction/reparse points (including ancestors),
-  reject missing required dirs/files (`bin`, `hwbridge`, `hwbridge\lib`,
+- **Helper install root + guard**: one shared
+  `aster_helper::install_root_from_exe()` derives `<root>` from
+  `<root>\bin\aster-helper.exe` (file/`bin` case-insensitive; rejects any
+  other layout) and is used by the guard, `service::serve_loop` (HwBridge path,
+  client validation, global shm), `--install-service` and the launcher
+  preflight — fixing the earlier `bin\bin` root bug. Both
+  `--install-service` and service startup verify the install directory before
+  doing anything privileged: require the canonical running exe to equal
+  `<root>\bin\aster-helper.exe`; reject symlink/junction/reparse points on the
+  root, tree and existing ancestors; reject untrusted owners (only
+  Administrators `S-1-5-32-544`, LocalSystem `S-1-5-18`, TrustedInstaller);
+  reject NULL DACLs and any applicable allow ACE granting write/delete/ACL/
+  owner/generic rights to non-trusted SIDs (including per-file ACEs on
+  `hwbridge\lib\*.dll`/configs; unknown applicable allow ACE types fail
+  closed). Required dirs/files include `bin`, `hwbridge`, `hwbridge\lib`,
   `cfg`, `fonts`, `aster-launcher.exe`, `bin\aster-helper.exe`,
-  `bin\aster-sysinfo.exe`, `bin\asterctl.exe`, `hwbridge\HwBridge.exe`),
-  reject untrusted owners (only Administrators `S-1-5-32-544`, LocalSystem
-  `S-1-5-18`, TrustedInstaller), reject NULL DACLs and any allow ACE granting
-  write/delete/modify/ACL/owner/generic-rights to non-trusted SIDs (including
-  per-file ACEs on `hwbridge\lib\*.dll` and configs; unknown allow ACE types
-  fail closed). A refused `--install-service` prints an error and exits
-  non-zero; a refused service start is logged to `aster-helper.log` and fails
-  the service start.
+  `bin\aster-sysinfo.exe`, `bin\asterctl.exe`, `hwbridge\HwBridge.exe`,
+  `hwbridge\HwBridge.exe.config` and
+  `hwbridge\lib\LibreHardwareMonitorLib.dll`. **Ancestors** (`C:\`,
+  `C:\Program Files`, `C:\ProgramData`, …) use the narrow hijack mask
+  (`DELETE`, `FILE_DELETE_CHILD`, `WRITE_DAC`, `WRITE_OWNER`, `GENERIC_ALL`,
+  `ACCESS_SYSTEM_SECURITY`), keep the trusted owner check and skip
+  `INHERIT_ONLY_ACE` entries (they apply to children, checked individually);
+  drive-root ancestors (`C:\`, `D:\`) additionally ignore the `DELETE` bit
+  (a drive root cannot be renamed). The install root/subdirs/files themselves
+  use the full write/delete/ACL mask. Default `C:\Program Files\AOOSTAR
+  LCD` chains therefore pass logically, while portable extracts under
+  Downloads/Desktop fail. A refused `--install-service` prints an error and
+  exits non-zero; a refused service start is logged (when logging is safe) and
+  fails the service start.
+- **Read-only destination preflight (`--check-destination`)**:
+  `bin\aster-helper.exe --check-destination <path>` requires no elevation,
+  writes nothing (does not touch service/logs), validates an absolute
+  drive-qualified path, rejects reparse points on the path and existing
+  ancestors, checks existing ancestors (trusted owner, narrow mask, inherit-only
+  skipped, drive-root DELETE ignored), and if `<path>` exists requires a
+  directory with trusted owner/full-mask-safe DACL/no reparse; exit 0 = safe,
+  non-zero with stderr = unsafe/invalid. The launcher uses the same guard for
+  `get_setup_status().installable` and repeats the check before requesting UAC
+  (refusing with no UAC prompt when the folder is missing the helper or is
+  user-writable/untrusted). `install.ps1` calls `--check-destination` for
+  destination and `%ProgramData%` path checks instead of duplicating ACL mask
+  logic in PowerShell. This preflight/UAC guard is **defense-in-depth only**:
+  the extracted installer script/binary is user-writable before elevation; the
+  real distribution boundary is a signed installer/code signing (C, deferred).
+- **ProgramData logs (safe creation + runtime verification)**:
+  `%ProgramData%\aoostar-rs` and `logs\` are checked with
+  `--check-destination`; if existing entries are unsafe/untrusted (wrong
+  owner/DACL, writable by non-admins, reparse point, wrong type) the installer
+  never fixes them in place: it renames the directory entry to
+  `aoostar-rs.insecure-<timestamp>-<rand>` (or `aoostar-rs.logs.insecure-...`
+  for just `logs`) — no recursive delete, no following links — and stops with a
+  clear error if the rename fails. Fresh directories are created with the
+  restrictive owner Administrators + DACL SYSTEM/Administrators Full, Users
+  Read+Execute applied **at creation time** (`Directory.CreateDirectory` with
+  a `DirectorySecurity`), then verified with `--check-destination`. Existing
+  safe directories are kept (tree reparse points rejected). `-Uninstall` leaves
+  ProgramData logs in place. The helper verifies ProgramData/ancestors, the
+  `aoostar-rs`/`logs` dirs and log files before every first write/reopen/
+  rotation (trusted owner, DACL no non-admin write/delete/ACL rights,
+  inherit-only skipped, no reparse points, safe log filenames); log files are
+  opened with `CREATE_NEW`/`FILE_FLAG_OPEN_REPARSE_POINT` and post-open handle
+  checks (no reparse, `nNumberOfLinks <= 1`, final path matches). If unsafe the
+  helper fails closed for file logging (Windows debugger output only, no
+  arbitrary write) and refuses to spawn HwBridge without a verified log handle.
+  Users can read/list ProgramData logs but cannot write/delete/change ACLs.
 - **Helper IPC (`\\.\pipe\aoostar-helper`)**: message-mode named pipe with
   SDDL `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)` (SYSTEM/Administrators
   full, Interactive Users read+write; no WRITE_DAC/WRITE_OWNER). Each client
@@ -218,7 +270,14 @@ implemented model is:
   (`platform`, `helper_state`, `helper_available`, `helper_version`,
   `protocol_version`, `hwbridge_running`, `sensors_healthy`,
   `uart_recovery_available`, `pawnio_state`, `installable`, `service_name`,
-  `reasons`); `install_helper_service` (Windows only) runs the fixed installed
+  `reasons`). `installable` is true only on Windows when
+  `bin\aster-helper.exe` exists **and** the install folder passes
+  `verify_install_dir_at` (root + ancestors + required tree + no reparse); when
+  the folder is untrusted/user-writable `reasons` carries `Install folder is
+  not protected from non-administrators — run install.ps1 from an elevated
+  PowerShell to install into C:\Program Files\AOOSTAR LCD (...)` and the
+  onboarding/Logs guidance shows untrusted-folder copy instead of missing
+  binary; `install_helper_service` (Windows only) runs the fixed installed
   `bin\aster-helper.exe --install-service` elevated via `ShellExecuteExW`
   verb `runas` (UAC cancel is reported clearly), waits for exit and polls the
   refreshed status; `get_ui_state` / `complete_onboarding` read and persist the
@@ -282,24 +341,38 @@ implemented model is:
    `-Destination <folder>` (default: `C:\Program Files\AOOSTAR LCD`),
    `-NoLaunch` (do not start the app), `-NoService` (skip installing/updating
    the helper service; existing service is stopped, app runs basic mode) and
-   `-Uninstall` (stop/delete `aoostar-helper`, remove the install folder, keep
-   `%LOCALAPPDATA%\aoostar-rs`).
+   `-Uninstall` (stop/delete `aoostar-helper`, remove only manifest/legacy app
+   files, keep `%LOCALAPPDATA%\aoostar-rs` and `%ProgramData%\aoostar-rs\logs`).
 
-   The installer requires an elevated Administrator PowerShell and refuses to
-   run while `aster-launcher.exe` is running. It stops an existing
-   `aoostar-helper`, validates the source tree, migrates old A1
-   `launcher.toml`/logs from `<Destination>` to the invoking user's
-   `%LOCALAPPDATA%\aoostar-rs` if needed, replaces the immutable Program Files
-   tree (excluding any `launcher.toml`/`logs`), ensures `cfg\sensors`, and
-   locks the destination using locale-independent well-known SIDs: SYSTEM
-   (`S-1-5-18`) and Administrators (`S-1-5-32-544`) Full control, Users
-   (`S-1-5-32-545`) Read + Execute; the destination ACL is protected and every
-   existing child is reset to inherit it, Administrators is set as owner, and
-   the installer verifies owner/rules on every item. Unless `-NoService` it
-   runs `bin\aster-helper.exe --install-service` and verifies the service is
-   running. Finally it starts the installed `aster-launcher.exe` through
-   `explorer.exe "<path>"` (a normal-user shell handoff, **no extra UAC**) unless
-   `-NoLaunch`/already running.
+   Order of operations: require elevation/resolve paths → validate destination
+   with `aster-helper.exe --check-destination` (trusted ancestor chain, no
+   reparse points; installed copy preferred, else extracted `bin\aster-helper.exe`)
+   → recognize destination (missing/empty; or non-empty with our manifest
+   `.aoostar-lcd-manifest.json`; or legacy A1 footprint `aster-launcher.exe` +
+   `bin\asterctl.exe` + `bin\aster-sysinfo.exe` + `cfg\Monitor3.json` +
+   `fonts\DejaVuSans.ttf`) **before** stopping any service, checking the app,
+   migrating or deleting → validate source tree/no reparse → refuse while
+   `aster-launcher.exe` runs → stop existing `aoostar-helper` → migrate old A1
+   `launcher.toml`/logs to LocalAppData → remove only manifest-listed/known
+   legacy files (never `Remove-Item -Recurse` on the destination; unknown files
+   are left and reported; new files are copied without nesting) → write the
+   manifest `.aoostar-lcd-manifest.json` (product `aoostar-lcd`, version,
+   entries for every placed file/dir + manifest) and empty `cfg\sensors` →
+   create a fresh destination with the restrictive ACL **at creation time**
+   (SYSTEM + Administrators Full, Users Read+Execute, owner Administrators,
+   protected inheritance) or, if trusted root with unknown files remains, lock
+   the root and inherit the ACL; set owner Administrators and verify owner +
+   3-rule ACL on root and every manifest entry → ensure/lock ProgramData logs
+   (quarantine unsafe existing entries, creation-time ACL) → unless
+   `-NoService` run `bin\aster-helper.exe --install-service` and verify running
+   → launch via `explorer.exe "<path>"` (normal-user handoff, **no extra UAC**)
+   unless `-NoLaunch`/already running. `-Uninstall` performs the same path/
+   recognition preflight first, then stops/removes the service, deletes only
+   manifest entries (or known legacy app files including known legacy logs
+   after migration), leaves unknown files and reports them, removes the root
+   only when empty, and leaves ProgramData logs intact. Unrecognized non-empty
+   destinations fail with `Refusing to modify/delete <path>: not an AOOSTAR LCD
+   installation folder ...` before anything is touched.
 3. A tray icon appears once running. **Left-click the tray icon** to
    open/focus the control window; the **right-click tray menu contains only
    Quit**. Closing the window hides it to the tray while the supervisor and
@@ -390,9 +463,11 @@ whenever that child is (re)started. If a process crashes while the launcher is
 running, it is automatically restarted and a marker line is appended to its
 log. The helper service and HwBridge log to
 `%ProgramData%\aoostar-rs\logs\aster-helper.log` and `hwbridge.log`
-(ProgramData; readable by administrators, normally also by Users through
-inherited ProgramData ACL; helper status/errors are also returned by
-`get_setup_status`).
+(ProgramData directories created/locked by `install.ps1` with owner
+Administrators, SYSTEM + Administrators Full control, Users Read+Execute; no
+user write/delete/ACL rights; the helper verifies the path/ACL/reparse/hardlink
+state before writing and fails closed to debugger output if unsafe; helper
+status/errors are also returned by `get_setup_status`).
 
 Only one launcher can run at a time per user session: the Tauri single-instance
 plugin (named mutex + activation window) forwards a second launch to the
@@ -467,27 +542,84 @@ Recommended power settings (reduces the chance of a wedged USB port):
   **Replay welcome & tour**.
 - `helper_state: "outdated"` means the service is reachable but speaks a
   different protocol version; update with `install.ps1`.
-- If the launcher's `get_setup_status` says `installable: false`, the installed
-  folder is missing `bin\aster-helper.exe`; reinstall with `install.ps1`.
+- If the launcher's `get_setup_status` says `installable: false`, either
+  `bin\aster-helper.exe` is missing or the install folder is not protected
+  from non-administrators (for example a portable extract in Downloads/Desktop,
+  which reports the untrusted-folder reason and refuses UAC/Elevation before
+  `ShellExecuteExW`). Reinstall with elevated `install.ps1` into Program
+  Files; check any path with
+  `& 'C:\Program Files\AOOSTAR LCD\bin\aster-helper.exe' --check-destination <path>`.
+- If ProgramData logs are unavailable, check whether `install.ps1` quarantined
+  an unsafe existing `%ProgramData%\aoostar-rs` (renamed to
+  `aoostar-rs.insecure-...` or `aoostar-rs.logs.insecure-...`) and created
+  fresh dirs; the helper also fails closed to debugger output (and refuses
+  HwBridge without a verified log handle) if the log directory/files are
+  reparse points, hardlinked, or writable by non-admins.
+- Upgrades/uninstall remove only `.aoostar-lcd-manifest.json` entries (or known
+  legacy A1 files); unknown files in a recognized install folder are left in
+  place and reported.
 
 ## Manual QA checklist (real Windows)
 
 Not run in WSL: verify on a real Windows 10/11 x64 machine:
 
-- [ ] `install.ps1` elevated: validates dist, stops existing service, copies
-      `bin\aster-helper.exe`, `launcher.default.toml`, etc. (no
-      `launcher.toml`/`logs` left in Program Files), locks ACL/owner and
-      verifies; `-NoService`, `-NoLaunch`, `-Uninstall` behave as documented;
-      non-elevated run shows the clear admin error; running launcher refuses
-      update.
+- [ ] Root/ancestor guard on real Windows: run
+      `bin\aster-helper.exe --check-destination` on default
+      `C:\Program Files\AOOSTAR LCD` (missing path: ancestors accepted,
+      inherit-only ACEs skipped, drive-root DELETE ignored), `C:\ProgramData\
+      aoostar-rs` ancestors accepted, a user-writable/Downloads/AppData path
+      rejected, relative/`C:foo` path rejected, existing user-writable folder
+      rejected, reparse/junction path rejected; no writes/logs/service changes
+      and no elevation required. Unit tests cover root derivation
+      (`bin\bin` bug fixed in guard+serve_loop+install), inherit-only skipping,
+      narrow ancestor mask, drive-root DELETE exception/default chain logic.
+- [ ] `install.ps1` elevated: validates dist, calls `--check-destination`
+      before any stop/migration/delete, recognizes empty/manifest/legacy
+      destination, refuses an unrecognized non-empty destination WITHOUT
+      stopping service/deleting (e.g. `-Destination D:\Programs`), writes
+      `.aoostar-lcd-manifest.json` with every placed entry, creates fresh
+      destination/ProgramData dirs with creation-time restrictive ACL
+      (owner Administrators, SYSTEM+Admins Full, Users RX; verify `--check-
+      destination` + ACL), migrates old A1 config/logs, copies without nesting,
+      stops service, installs/starts service, launches via explorer;
+      `-NoService`, `-NoLaunch`, `-Uninstall` behave as documented; non-elevated
+      run shows clear admin error; running launcher refuses update.
+- [ ] Manifest/upgrade/uninstall safety: upgrade deletes only old manifest
+      entries (new files copied, old removed files deleted) and keeps unknown
+      files; `-Uninstall` removes only manifest entries/known legacy files,
+      leaves unknown files and reports `uninstall left unrecognized files ...`,
+      removes destination root only if empty, keeps `%LOCALAPPDATA%\aoostar-rs`
+      and ProgramData logs; legacy A1 upgrade without manifest migrates config/
+      logs, removes known legacy app files, keeps unknown files; JSON/path
+      traversal entries rejected; juncture/reparse entries skipped, never
+      followed.
+- [ ] ProgramData logs safety: fresh install creates `%ProgramData%\aoostar-rs`
+      + `logs` with creation-time ACL (owner Administrators; SYSTEM/Admins
+      Full; Users Read+Execute, no write/delete/ACL); pre-existing unsafe
+      owner/DACL/writable/ReparsePath/junction/dir-as-file is quarantined via
+      rename to `aoostar-rs.insecure-...` / `aoostar-rs.logs.insecure-...`
+      (no in-place icacls/reset/recursive delete, quarantine failure stops)
+      and fresh dirs created; existing trusted/safe dirs kept; helper verifies
+      ProgramData/ancestors/log dirs/files before first write/reopen/rotation,
+      rejects reparse/hardlinks/unsafe owner/DACL, opens log files safely
+      (`CREATE_NEW`/`OPEN_REPARSE_POINT` + handle checks), fails closed to
+      debugger (no file write) and refuses HwBridge without verified log
+      handle; `-Uninstall` leaves ProgramData logs.
+- [ ] Launcher installable/UAC guard on real Windows: portable extract in
+      Downloads/Desktop reports `installable:false` with untrusted-folder
+      reason and onboarding/Logs show untrusted guidance (en/vi, no scroll);
+      `install_helper_service` refuses BEFORE UAC with clear error for
+      untrusted folder/missing helper; installed Program Files reports
+      `installable:true`; UAC cancel/success flows still work.
 - [ ] Service: `Get-Service aoostar-helper` is Running after install;
       `bin\aster-helper.exe --install-service` is idempotent (update/restart);
       `--uninstall-service` stops/deletes idempotently; service recovery
       actions restart on failure.
 - [ ] Helper startup guard: `--install-service`/service startup pass in
-      Program Files; refuse when helper's folder/binary/ACL/owner/reparse
-      conditions are unsafe (test in a user-writable temp folder with a
-      debug copy; check error/`aster-helper.log`).
+      Program Files (with fixed root, including HwBridge.exe.config +
+      LibreHardwareMonitorLib.dll); refuse when helper's folder/binary/ACL/
+      owner/reparse/ancestor conditions are unsafe (test in a user-writable
+      temp folder with a debug copy; check error/`aster-helper.log`).
 - [ ] Launcher starts via `install.ps1` explorer handoff / directly from
       Program Files as a normal user with **no UAC prompt** and no elevation
       (`whoami /groups` not High Mandatory Level); UI tabs, tray, close-to-tray,

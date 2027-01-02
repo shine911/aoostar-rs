@@ -96,7 +96,8 @@
       "pawnioUnknown": "Unknown",
       "downloadPawnio": "Download PawnIO",
       "installedToast": "Helper service installed and running.",
-      "descStatusUnavailable": "Setup status is not available yet. Use Re-check to query the helper service."
+      "descStatusUnavailable": "Setup status is not available yet. Use Re-check to query the helper service.",
+      "untrustedFolder": "The install folder is not protected from non-administrators. Run install.ps1 from an elevated PowerShell to install into C:\\Program Files\\AOOSTAR LCD."
     }
   },
   "about": {
@@ -189,7 +190,8 @@
       "installedSuccess": "Helper service installed and running.",
       "notInstallable": "The helper service can't be installed from here because bin\\aster-helper.exe is missing. Re-run install.ps1 to repair the installation.",
       "statusError": "Couldn't check setup status: {error}",
-      "notConnected": "Status unavailable — check the setup status again."
+      "notConnected": "Status unavailable — check the setup status again.",
+      "untrustedFolder": "The install folder is not protected from non-administrators, so the helper service can't be installed from here. Run install.ps1 from an elevated PowerShell to install into C:\\Program Files\\AOOSTAR LCD."
     },
     "pawnio": {
       "notDetectedTitle": "PawnIO driver",

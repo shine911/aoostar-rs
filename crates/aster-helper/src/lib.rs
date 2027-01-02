@@ -72,6 +72,7 @@ use std::time::{Duration, Instant};
 
 pub mod client;
 pub mod guard;
+pub mod logging;
 pub mod probe;
 
 #[cfg(windows)]
@@ -272,6 +273,46 @@ pub fn helper_executable_path(install_dir: &Path) -> PathBuf {
     install_dir.join("bin").join("aster-helper.exe")
 }
 
+/// Derives the installation root from an `aster-helper.exe` path:
+/// `<root>\bin\aster-helper.exe` (file and `bin` matched case-insensitively)
+/// -> `<root>`. Any other layout is rejected. Shared by the guard, service
+/// startup and install flow so `<root>` is computed exactly once.
+pub fn install_root_from_exe(exe: &Path) -> Result<PathBuf, String> {
+    let file_name = exe
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("{} has no valid executable file name", exe.display()))?;
+    if !file_name.eq_ignore_ascii_case("aster-helper.exe") {
+        return Err(format!(
+            r"{} is not aster-helper.exe; the helper must be <install>\bin\aster-helper.exe",
+            exe.display()
+        ));
+    }
+    let bin_dir = exe
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", exe.display()))?;
+    let bin_name = bin_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("{} is not a 'bin' directory", bin_dir.display()))?;
+    if !bin_name.eq_ignore_ascii_case("bin") {
+        return Err(format!(
+            r"{} is not the helper's bin directory; expected <install>\bin\aster-helper.exe",
+            bin_dir.display()
+        ));
+    }
+    let root = bin_dir
+        .parent()
+        .ok_or_else(|| format!("{} has no installation root", bin_dir.display()))?;
+    if root.as_os_str().is_empty() {
+        return Err(format!(
+            "{} has no installation root above bin",
+            exe.display()
+        ));
+    }
+    Ok(root.to_path_buf())
+}
+
 /// ProgramData logs directory (`%ProgramData%\aoostar-rs\logs`).
 pub fn program_data_logs_dir() -> PathBuf {
     let base = std::env::var_os("ProgramData")
@@ -439,6 +480,23 @@ fn non_windows_cli_main() -> i32 {
         Some("--uninstall-service") => {
             eprintln!("aster-helper: uninstalling the helper service is only supported on Windows");
             1
+        }
+        Some("--check-destination") => {
+            if args.len() != 2 || args[1].is_empty() {
+                eprintln!("aster-helper: --check-destination requires exactly one path argument");
+                2
+            } else {
+                match guard::check_destination_path(Path::new(&args[1])) {
+                    Ok(()) => {
+                        println!("destination path is safe: {}", args[1]);
+                        0
+                    }
+                    Err(err) => {
+                        eprintln!("aster-helper: unsafe destination {}: {err}", args[1]);
+                        1
+                    }
+                }
+            }
         }
         _ => {
             eprintln!(

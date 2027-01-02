@@ -100,7 +100,31 @@ The header and Welcome splash use the bundled red/white AOOSTAR LCD logo.
   just opening the app). Writable state lives in `%LOCALAPPDATA%\aoostar-rs`,
   and the WebView2 Evergreen runtime is required. Setup/Logs report PawnIO
   detection (`%SystemRoot%\System32\drivers\PawnIO.sys` / service key) and
-  link to <https://pawnio.eu/>.
+  link to <https://pawnio.eu/>. Before prompting for UAC, the launcher and
+  installer validate the folder with the shared read-only
+  `aster-helper --check-destination` preflight: a portable extract under
+  Downloads/Desktop reports `installable:false` with an untrusted-folder reason
+  and refuses elevation instead of installing there.
+- **Safe installer and logs (P11)** — `install.ps1` preflights the destination
+  and ancestor chain via `--check-destination` (no reparse points, trusted
+  owner/DACL; default `C:\`/`C:\Program Files`/`C:\ProgramData` chains are
+  accepted with inherit-only ACEs skipped and drive-root DELETE ignored), then
+  recognizes only missing/empty folders, an existing
+  `.aoostar-lcd-manifest.json`, or the legacy A1 layout. Unrelated non-empty
+  folders are refused before stopping the service, migrating or deleting
+  anything. Upgrades/uninstall delete only manifest-listed (or known legacy
+  app) entries, leaving and reporting unknown files, and remove the root only
+  when empty — never a recursive folder delete. `%ProgramData%\aoostar-rs`
+  and `logs` are created with restrictive owner/DACL (SYSTEM + Administrators
+  Full, Users Read+Execute, owner Administrators) applied at creation time;
+  unsafe existing ProgramData paths are quarantined by rename to
+  `*.insecure-<timestamp>-<random>` (no in-place ACL fixes). The helper
+  verifies ProgramData/ancestors/log dirs/files before writes/rotation,
+  rejects reparse points/hardlinks/unsafe ACLs, fails closed to debugger output
+  if unsafe, and passes a verified handle to HwBridge. The downloaded
+  installer/zip is user-writable before elevation; **code signing (C) is
+  deferred** and is the real distribution boundary — the guard and
+  `--check-destination` are defense-in-depth against post-install hijacks.
 - **Linux** — KDE Plasma 5/6 tray application for X11 and Wayland (requires
   WebKitGTK 4.1 and GTK3) that runs as the desktop user, using a udev
   `uaccess` rule for the LCD UART; no root daemon or autostart service is
@@ -180,11 +204,16 @@ service.
 
    It installs to `C:\Program Files\AOOSTAR LCD` by default and supports
    `-Destination <path>`, `-NoLaunch`, `-NoService` (skip the helper service,
-   basic mode only) and `-Uninstall` (remove the service and Program Files,
-   keeping `%LOCALAPPDATA%\aoostar-rs`). It copies the immutable dist tree
-   (no mutable `launcher.toml`/logs in Program Files), locks the folder owner
-   and ACL to Administrators/SYSTEM (full control) and Users (read + execute),
-   and registers/updates/starts the LocalSystem `aoostar-helper` service from
+   basic mode only) and `-Uninstall` (stop/remove the service, remove only
+   manifest/legacy app files, keep `%LOCALAPPDATA%\aoostar-rs` and
+   `%ProgramData%\aoostar-rs\logs`). It refuses unrecognized non-empty
+   destinations (e.g. `-Destination D:\Programs`) before touching them,
+   copies the immutable dist tree (no mutable `launcher.toml`/logs in Program
+   Files), writes `.aoostar-lcd-manifest.json` listing every placed entry,
+   locks the folder owner and ACL to Administrators/SYSTEM (full control) and
+   Users (read + execute), creates/locks the ProgramData log directories
+   safely (quarantining unsafe existing entries by rename), and
+   registers/updates/starts the LocalSystem `aoostar-helper` service from
    `bin\aster-helper.exe`. Re-running it updates the installation; quit a
    running `aster-launcher.exe` first. `install.ps1` is also at the root of the
    zip.
