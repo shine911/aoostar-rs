@@ -17,13 +17,14 @@ The launcher uses a fixed 920×660 control window, follows the system
 dark/light theme, and guides first-time users through a one-time welcome flow.
 Windows shows four steps (Welcome → Setup → Quick tour → Ready); Linux/macOS
 skips Setup and shows three. The welcome animation and Quick tour are shared.
+The header and Welcome splash use the bundled red/white AOOSTAR LCD logo.
 
 **First-run onboarding (Windows flow shown; Setup is skipped on Linux/macOS)**
 
 | Welcome | Setup (Windows) |
 | :---: | :---: |
 | ![Onboarding welcome splash with the AOOSTAR LCD logo, title and tagline](docs/img/launcher-onboarding-welcome.png) | ![Onboarding Setup step showing ready features, optional helper service and a PawnIO warning](docs/img/launcher-onboarding-setup.png) |
-| **Welcome** — ~1.4 s logo/ripple animation, reduced-motion aware; click or press any key to skip. | **Setup** — ready-to-use features, helper service chip and one-time UAC **Install helper service**, and PawnIO detection with a **Download PawnIO** link. |
+| **Welcome** — ~1.4 s red AOOSTAR logo pop/ripple animation, reduced-motion aware; click or press any key to skip. | **Setup** — ready-to-use features, helper service chip and one-time UAC **Install helper service**, and PawnIO detection with a **Download PawnIO** link. |
 | **Quick tour** | **Ready** |
 | ![Onboarding Quick tour with three cards explaining tray, Home and Logs](docs/img/launcher-onboarding-tour.png) | ![Onboarding Ready summary showing active LCD and sensor rows and connected helper service](docs/img/launcher-onboarding-ready.png) |
 | **Quick tour** — tray behavior, Home preview→Save and Logs/helper diagnostics; replayable from About. | **Ready** — live honest status summary (helper/PawnIO are never faked) and **Open AOOSTAR LCD**. |
@@ -80,8 +81,9 @@ skips Setup and shows three. The welcome animation and Quick tour are shared.
 
 **Header, theme and language**
 
-- The header shows the child-status badge followed by the app version badge
-  (`v0.7.1`; `dev-channel` when no version is available).
+- The header shows the AOOSTAR LCD brand logo, title/summary, then the
+  child-status badge followed by the app version badge (`v0.7.1`;
+  `dev-channel` when no version is available).
 - The UI follows the system dark/light preference and is localized in English
   and Vietnamese from the system locale.
 

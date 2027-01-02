@@ -3,6 +3,7 @@
   import { t } from '../i18n';
   import { modeLabel, themeLabel } from '../labels';
   import { formatAppVersion } from '../version';
+  import aoostarLogo from '../../assets/aoostar-logo.png';
 
   let { state }: { state: StateDto } = $props();
 
@@ -15,11 +16,7 @@
 <header class="app-header">
   <div class="brand">
     <span class="app-logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3" y="4" width="18" height="12" rx="2" />
-        <path d="M8 20h8" />
-        <path d="M12 16v4" />
-      </svg>
+      <img src={aoostarLogo} alt="" width="40" height="40" />
     </span>
     <div class="brand-copy">
       <h1 class="app-title">{$t('header.title')}</h1>

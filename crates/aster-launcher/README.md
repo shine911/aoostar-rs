@@ -131,6 +131,7 @@ ui/
                                      LogsPanel, AboutPanel, Onboarding, Toast, ConfirmDialog
   src/assets/themes/theme_{0..3}.jpg 480x270 bundled theme thumbnails
   src/assets/avatars/                bundled author avatars (zehnm.png, shine911.jpg, modhack.jpg)
+  src/assets/aoostar-logo.png        256x256 AOOSTAR LCD brand logo (copy of icons/icon.png; header 40px + Welcome 86px)
   preview.png / preview-dark.png     dark Home screenshot (920x660, captured on WSLg X11)
   preview-light.png                  light Home screenshot
   preview-logs.png / preview-about.png  dark Logs (Windows helper card) / About (Replay button) screenshots
@@ -148,8 +149,10 @@ ui/
   for dark and light themes via `prefers-color-scheme` + `color-scheme`, the
   system font stack, subtle transitions, and a `prefers-reduced-motion`
   override. No remote fonts or CDNs; all assets are bundled by Vite.
-- **Header / tabs / version**: the persistent header shows icon, "AOOSTAR LCD",
-  summary, then the child-status badge followed by the version badge (no footer
+- **Header / tabs / version**: the persistent header shows the red/white
+  AOOSTAR LCD logo (`<img src={aoostarLogo} alt="">`, imported/bundled by Vite
+  from `src/assets/aoostar-logo.png`, 40px, decorative), "AOOSTAR LCD", summary,
+  then the child-status badge followed by the version badge (no footer
   version). `App.svelte` drives the accessible Home / Logs / About tabs
   (`role="tablist"`, `role="tab"` with `aria-selected`/`aria-controls`,
   `role="tabpanel"`, ArrowLeft/ArrowRight/Home/End keyboard navigation) and
@@ -181,9 +184,13 @@ ui/
   ready` (3 steps, Setup skipped). Platform comes from
   `SetupStatusDto.platform` (fallback `StateDto.platform`). **Welcome** is a
   CSS/Svelte splash (~1.4 s logo pop, ripple rings, title/tagline, loading
-  dots); click anywhere or any key/Esc skips to the next step, timers are
-  cleaned on destroy/step change, and `prefers-reduced-motion` disables
-  animations and advances promptly (~550 ms). **Setup** (Windows only) shows
+  dots); the center mark is the same bundled red/white AOOSTAR LCD logo
+  (`aoostar-logo.png`, 86px) and the ripple/glow/loading dots use the subtle
+  red `--brand-*` tokens in `app.css` (dark/light aware); click anywhere or any
+  key/Esc skips to the next step, timers are cleaned on destroy/step change,
+  and `prefers-reduced-motion` disables animations and advances promptly
+  (~550 ms). Generic UI icons (tabs, buttons, row feature icons, check marks,
+  status dots) are unchanged inline SVGs. **Setup** (Windows only) shows
   Ready rows for `asterctl`/`aster-sysinfo`, the helper card with localized
   chip (`helperChip`), Re-check, UAC **Install helper service** / **Continue**
   (busy state, double-click guard, localized cancel/error messages, retry,

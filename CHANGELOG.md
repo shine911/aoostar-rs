@@ -92,6 +92,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   control window instead of leaving an invisible process.
 
 ### Changed
+- Brand icon: the header and onboarding Welcome splash now use the bundled
+  red/white AOOSTAR LCD logo (`ui/src/assets/aoostar-logo.png`, copied from
+  `crates/aster-launcher/icons/icon.png`; header 40px, Welcome 86px) via a
+  decorative Vite-imported `<img>` instead of the inline blue-white monitor
+  SVG; Welcome ripple/glow/loading-dot tint follows the logo's red palette
+  (new `--brand-*` dark/light tokens) while keeping the pop effect and
+  reduced-motion behavior. Generic UI icons (tabs, buttons, row feature icons,
+  status dots, check marks, avatars) are unchanged; previews and docs
+  screenshots were refreshed.
 - Tray behavior: left-click opens/focuses the window; the tray menu contains
   only **Quit**; closing the window hides it to the tray. The old
   `tray-item` submenus for Refresh/Themes/Display are replaced by the control

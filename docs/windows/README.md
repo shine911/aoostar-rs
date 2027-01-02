@@ -237,7 +237,9 @@ implemented model is:
   reopening shows onboarding again until it is completed. On Windows onboarding
   has four steps (Welcome → Setup → Quick tour → Ready) and Linux/macOS has
   three (Setup skipped, no helper/PawnIO copy). The shared Welcome splash
-  animates ~1.4 s (logo pop, ripple rings, loading dots) and respects
+  shows the red/white AOOSTAR LCD logo (`ui/src/assets/aoostar-logo.png`,
+  86px; header uses the same bundled logo at 40px) and animates ~1.4 s (logo
+  pop, subtle red-tinted ripple rings/loading dots) and respects
   `prefers-reduced-motion` (static, advances promptly); click or any key skips
   it. Setup shows the two ready features (`asterctl`, `aster-sysinfo`), the
   helper service chip derived from `SetupStatusDto`, a one-time UAC

@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import type { LinkId, OnboardingStep, SetupStatusDto } from '../types';
   import { t } from '../i18n';
+  import aoostarLogo from '../../assets/aoostar-logo.png';
   import {
     canOfferHelperInstall,
     helperChip,
@@ -158,11 +159,7 @@
       <div class="w-glow" aria-hidden="true"></div>
       <div class="w-glow g2" aria-hidden="true"></div>
       <div class="w-logo" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect x="3" y="4" width="18" height="12" rx="2" />
-          <path d="M8 20h8" />
-          <path d="M12 16v4" />
-        </svg>
+        <img src={aoostarLogo} alt="" width="86" height="86" />
       </div>
       <h1 class="w-title">{$t('onboarding.welcome.title')}</h1>
       <p class="w-tagline">{$t('onboarding.welcome.tagline')}</p>
@@ -606,7 +603,7 @@
     justify-content: center;
     text-align: center;
     overflow: hidden;
-    background: radial-gradient(560px 340px at 50% 42%, var(--accent-soft), transparent 70%);
+    background: radial-gradient(560px 340px at 50% 42%, var(--brand-soft), transparent 70%);
   }
 
   .w-glow {
@@ -616,7 +613,7 @@
     top: 50%;
     left: 50%;
     border-radius: 50%;
-    border: 1px solid var(--accent-border-soft);
+    border: 1px solid var(--brand-border-soft);
     transform: translate(-50%, -58%);
     pointer-events: none;
     animation: ob-ripple 2.8s ease-out infinite;
@@ -641,19 +638,18 @@
     position: relative;
     width: 86px;
     height: 86px;
-    border-radius: 24px;
     display: flex;
     align-items: center;
     justify-content: center;
-    color: #fff;
-    background: linear-gradient(145deg, #6ea5ff, #3b7cf6);
-    box-shadow: 0 16px 40px rgba(59, 124, 246, 0.35);
     animation: ob-logopop 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
 
-  .w-logo svg {
-    width: 46px;
-    height: 46px;
+  .w-logo img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 14px 34px var(--brand-glow));
   }
 
   @keyframes ob-logopop {
@@ -708,7 +704,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--accent);
+    background: var(--brand);
     opacity: 0.35;
     animation: ob-blink 1.2s infinite;
   }
